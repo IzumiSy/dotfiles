@@ -33,7 +33,9 @@ build: |
 
   # Runtime environment.
   ENV AGENT_BROWSER_EXECUTABLE_PATH=/usr/local/bin/chromium
-  # Native sbx clipboard writes require `sbx settings set clipboard.textCopy true` on the host.
+  # Optional host-side clipboard settings (apply to all local sandboxes):
+  #   sbx settings set clipboard.textCopy true    # Copy text from sandbox to host.
+  #   sbx settings set clipboard.imagePaste true  # Paste host images into the sandbox.
   ENV PI_CLIPBOARD_OSC52=1
   ENV NVM_DIR=/home/agent/.nvm
   ENV PNPM_HOME=/home/agent/.local/share/pnpm
