@@ -57,6 +57,23 @@ build: |
       && nvm alias default lts/krypton \
       && nvm use default'
 
+  # Install at the path Herdr checks when adding a machine over SSH.
+  ARG TARGETARCH
+  RUN set -eu; \
+      version=0.9.5; \
+      case "$TARGETARCH" in \
+        arm64) arch=aarch64; sha256=17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c ;; \
+        amd64) arch=x86_64; sha256=14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d ;; \
+        *) echo "Unsupported Herdr architecture: $TARGETARCH" >&2; exit 1 ;; \
+      esac; \
+      bin=$(mktemp); \
+      curl -fsSL "https://github.com/herdrdev/herdr/releases/download/v${version}/herdr-linux-${arch}" -o "$bin"; \
+      printf '%s  %s\n' "$sha256" "$bin" | sha256sum -c -; \
+      install -Dm0755 "$bin" /home/agent/.local/bin/herdr; \
+      rm "$bin"; \
+      test "$(/home/agent/.local/bin/herdr --version)" = "herdr $version"
+  ENV PATH="/home/agent/.local/bin:$PATH"
+
   # Shell startup and host-proxied Copilot configuration.
   COPY loopback-proxy.mjs /opt/loopback-proxy.mjs
   COPY --chown=1000:1000 configure-copilot.mjs /tmp/configure-copilot.mjs

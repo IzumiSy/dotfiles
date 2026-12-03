@@ -211,6 +211,10 @@ The service flow and `proxy-managed` sentinel were verified with sbx v0.54.1.
 
 ## Herdr
 
+New sandboxes include Herdr 0.9.5 in `~/.local/bin` on Linux ARM64 and AMD64.
+After running `sbx setup ssh` once on the host, register a running sandbox with
+`herdr machine add <sandbox-name>.sbx`.
+
 `sb up` sets `HERDR_AGENT=pi` on both initialization and the final shell's host
 `sbx` processes so Herdr can identify Pi. It does not change the caller's
 environment. Pi screen detection still depends on Herdr's built-in rules and,
