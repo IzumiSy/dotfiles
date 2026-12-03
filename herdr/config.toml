@@ -2,19 +2,13 @@ onboarding = false
 
 [keys]
 prefix = "ctrl+z"
-new_tab = "prefix+alt+n"
+new_tab = "prefix+n"
 next_tab = "prefix+l"
 previous_tab = "prefix+h"
 workspace_picker = ["ctrl+w", "prefix+w"]
 new_workspace = "ctrl+shift+w"
 navigate_workspace_up = ["k", "up"]
 navigate_workspace_down = ["j", "down"]
-
-[[keys.command]]
-key = "prefix+n"
-type = "shell"
-command = '''"$HERDR_BIN_PATH" tab create --workspace "${HERDR_ACTIVE_WORKSPACE_ID:?}" --focus --env DOTFILES_HERDR_SBX_TAB=1'''
-description = "new tab (prefer this workspace's sandbox)"
 
 [theme]
 name = "nord"

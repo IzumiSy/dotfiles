@@ -102,71 +102,7 @@ function _sb_shell() {
   if (( $# > 0 )); then
     shift
   fi
-  _sb_exec_shell "sbx-${PWD##*/}-$id" "$PWD" "$@"
-}
-
-function _sb_exec_shell() {
-  local name="$1" workdir="$2"
-  shift 2
-  if (( $# )); then
-    sbx exec -it -w "$workdir" "$name" bash "$@"
-    return
-  fi
-  local banner
-  # Send the banner with the startup script so running sandboxes don't need an update.
-  banner=$(<"$(dirname -- "${BASH_SOURCE[0]}")/location-banner.sh") || return 125
-  sbx exec -it -w "$workdir" "$name" bash -c 'DOTFILES_SBX_NAME=$2 exec bash --rcfile /dev/fd/3 -i 3<<< "$1"' bash \
-    $'source "$HOME/.bashrc"\n_dotfiles_startup_message="[SBX: ${DOTFILES_SBX_NAME#sbx-}]"\n'"$banner" "$name"
-}
-
-function _sb_herdr_tab_startup() {
-  [[ $- == *i* && ${DOTFILES_HERDR_SBX_TAB:-} == 1 ]] || return 0
-  unset DOTFILES_HERDR_SBX_TAB
-  trap 'exit 130' INT
-  if ! _sb_herdr_tab; then
-    printf 'Open a host tab with Ctrl+Z then Alt+n. Press Enter to close this tab. ' >&2
-    IFS= read -r _ || true
-    exit 1
-  fi
-  trap - INT
-}
-
-function _sb_herdr_tab() {
-  if [[ ${HERDR_ENV:-} != 1 || -z ${HERDR_WORKSPACE_ID:-} ]]; then
-    echo 'Cannot identify this Herdr workspace.' >&2; return 1
-  fi
-  local sandboxes matches count name status workdir physical
-  physical=$(pwd -P) || return
-  sandboxes=$(sbx ls --format json) || { echo 'Cannot list sandboxes.' >&2; return 1; }
-  matches=$(jq -ce --arg id "$HERDR_WORKSPACE_ID" --arg cwd "$PWD" --arg physical "$physical" '
-    [.[] | select(.name | startswith("sbx-") and endswith("-" + $id)) | . as $sandbox |
-      first(($cwd, $physical) as $path |
-        select(any($sandbox.workspaces[]; . as $root |
-          $path == $root or ($path | startswith($root + "/")))) | $path) as $workdir |
-      {name, status, workdir: $workdir}]
-  ' <<< "$sandboxes") || return
-  count=$(jq length <<< "$matches") || return
-  case $count in
-    0) _dotfiles_startup_message='[HOST] No sandbox matches this workspace and directory.'; return 0 ;;
-    1) ;;
-    *) echo 'Multiple sandboxes match this Herdr workspace and directory.' >&2; return 1 ;;
-  esac
-  name=$(jq -r '.[0].name' <<< "$matches") || return
-  status=$(jq -r '.[0].status' <<< "$matches") || return
-  workdir=$(jq -r '.[0].workdir' <<< "$matches") || return
-  if [[ $status != running ]]; then
-    printf 'Sandbox %s is %s; not attaching automatically.\n' "$name" "$status" >&2; return 1
-  fi
-  # shortcut: sbx exec may start a sandbox stopped between this check and attach.
-  status=0
-  _sb_exec_shell "$name" "$workdir" || status=$?
-  # sbx passes through the shell's exit status and reserves 125 for launch failures.
-  case $status in
-    125|126|127)
-      printf 'Could not open sandbox shell for %s (status %s).\n' "$name" "$status" >&2
-      return 1 ;;
-    *) _dotfiles_startup_message='[HOST] Returned from the sandbox.' ;;
-  esac
+  sbx exec -it -w "$PWD" "sbx-${PWD##*/}-$id" bash "$@"
 }
 
 function _sb_down() {

@@ -21,13 +21,8 @@ if exists /opt/homebrew/bin/brew ; then
   eval $(/opt/homebrew/bin/brew shellenv)
 fi
 source "$_dotfiles_bash_dir/sandbox.sh"
-_sb_herdr_tab_startup
 source "$_dotfiles_bash_dir/nvm.sh"
 source "$_dotfiles_bash_dir/rbenv.sh"
 source "$_dotfiles_bash_dir/cargo.sh"
 source "$_dotfiles_bash_dir/tools.sh"
-if [[ $- == *i* && ${HERDR_ENV:-} == 1 ]]; then
-  _dotfiles_startup_message=${_dotfiles_startup_message:-'[HOST]'}
-  source "$_dotfiles_bash_dir/location-banner.sh"
-fi
 unset _dotfiles_bash_dir
