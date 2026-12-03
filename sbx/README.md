@@ -59,5 +59,6 @@ An enrolled sandbox can request host browser windows, so only open apps you
 trust.
 
 Host state stays outside the sandbox workspace, and `misb up` refuses a
-workspace that would expose it. If a sandbox is recreated under the same name,
-`misb up` enrolls its new ID; the old token cannot control the replacement.
+workspace that would expose it. If a sandbox is removed and later recreated
+under the same name, `misb up` enrolls its new sandbox UUID; the old token cannot
+control the replacement.

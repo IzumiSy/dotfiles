@@ -32,10 +32,8 @@ sbx() {
   case "$1" in
     ls)
       [[ $* == 'ls --json' ]] || exit 98
-      if [[ ${EXISTING:-} ]]; then
-        local name
-        name=$(< "$tmp/name")
-        jq -n --arg name "$name" --arg cwd "${EXISTING_CWD:-$(git rev-parse --show-toplevel)}" '[{name:$name,workspaces:[$cwd]}]'
+      if [[ -n ${EXISTING_NAME:-} ]]; then
+        jq -n --arg name "$EXISTING_NAME" '[{name:$name,status:"stopped"}]'
       else
         echo '[]'
       fi ;;
@@ -59,22 +57,22 @@ sbx() {
           printf '%s\n' "$5" > "$tmp/github" ;;
         *) exit 98 ;;
       esac ;;
-    run)
-      if [[ $2 == -d ]]; then
-        [[ $# == 4 && $3 == --name && $4 == "$(< "$tmp/name")" ]] || exit 98
-        return "${DETACH_STATUS:-0}"
-      fi
-      shift
-      local workspace
-      [[ $1 == --clone && $2 == --workdir && $3 == "$(pwd -P)" ]] || exit 98
-      workspace=$(git rev-parse --show-toplevel)
-      shift 3
-      [[ $1 == --name ]] || exit 98
-      local name=$2 endpoint=${EXPECTED_COPILOT_HOST:-api.business.githubcopilot.com}
+    create)
+      [[ $2 == --clone && $3 == --name ]] || exit 98
+      local name=$4 endpoint=${EXPECTED_COPILOT_HOST:-api.business.githubcopilot.com}
       [[ $name == "$(< "$tmp/github")" && $name == "$(< "$tmp/copilot")" ]] || exit 98
-      [[ $(printf '%s\n' "${@:3}") == "$(printf '%s\n' "$_misb_kit" "$workspace" --kit-arg "copilot_host=$endpoint" --env "PI_COPILOT_BASE_URL=https://$endpoint" -- -c :)" ]] || exit 98
+      [[ $(printf '%s\n' "${@:5}") == "$(printf '%s\n' "$_misb_kit" "$(git rev-parse --show-toplevel)" --kit-arg "copilot_host=$endpoint" --env "PI_COPILOT_BASE_URL=https://$endpoint")" ]] || exit 98
       [[ $name =~ ^sbx-[a-z0-9-]+-[0-9a-f]{12}-[a-z0-9-]+$ && $* != *test-secret* ]] || exit 98
       printf '%s\n' "$name" > "$tmp/name"
+      return "${CREATE_STATUS:-0}" ;;
+    run)
+      local name
+      name=$(< "$tmp/name")
+      if [[ $2 == -d ]]; then
+        [[ $# == 4 && $3 == --name && $4 == "$name" ]] || exit 98
+        return "${DETACH_STATUS:-0}"
+      fi
+      [[ $(printf '%s\n' "$@") == "$(printf '%s\n' run --workdir "$(pwd -P)" --name "$name" -- -c :)" ]] || exit 98
       return "${INIT_STATUS:-0}" ;;
     exec)
       [[ $# == 8 && $2 == -i && $3 == "$(< "$tmp/name")" && $4 == sh && $5 == -c && $7 == sh && $8 == "$uuid" ]] || exit 98
@@ -86,6 +84,18 @@ sbx() {
 }
 
 node() {
+  if [[ $1 == -e ]]; then
+    [[ $# == 2 && $2 == *'randomBytes(3)'* ]] || exit 98
+    trace random-id
+    if [[ -s $tmp/ids ]]; then
+      head -n 1 "$tmp/ids"
+      tail -n +2 "$tmp/ids" > "$tmp/remaining-ids"
+      mv "$tmp/remaining-ids" "$tmp/ids"
+    else
+      printf 'a7f3c2\n'
+    fi
+    return
+  fi
   [[ $1 == "$_misb_root/misb/port-publisher.mjs" && -f $1 ]] || exit 98
   trace "publisher:$2"
   case "$2" in
@@ -112,11 +122,14 @@ herdr() {
       [[ $* == 'machine list --json' ]] || exit 98
       if [[ ${MACHINE_EXISTS:-} ]]; then
         jq -n --arg target "$name.sbx" '[{target:$target,session:"default"}]'
+      elif [[ ${OCCUPIED_LABEL:-} ]]; then
+        jq -n --arg label "$OCCUPIED_LABEL" '[{label:$label,target:"other.sbx",session:"default"}]'
       else
         echo '[]'
       fi ;;
     add)
-      [[ $(printf '%s\n' "$@") == "$(printf '%s\n' machine add "$name.sbx" --label "$name" --remote-session default)" ]] || exit 98
+      [[ $# == 7 && $1 == machine && $3 == "$name.sbx" && $4 == --label && $6 == --remote-session && $7 == default ]] || exit 98
+      printf '%s\n' "$5" > "$tmp/label"
       return "${HERDR_STATUS:-0}" ;;
     *) exit 98 ;;
   esac
@@ -125,37 +138,42 @@ herdr() {
 : > "$tmp/calls"
 misb up manual
 name=$(< "$tmp/name")
-[[ $name =~ ^sbx-subdir-[0-9a-f]{12}-manual$ ]]
-[[ $(grep -v '^publisher:enroll$' "$tmp/calls") == $'ls:--json\npublisher:check-workspace\nsecret:set\nsecret:set\nrun:--clone\nrun:-d\ninspect:'"$name"$'\npublisher:ensure\nexec:-i\nherdr:list\nherdr:add' ]]
+[[ $name =~ ^sbx-mixed-workspace-[0-9a-f]{12}-manual$ ]]
+[[ $(< "$tmp/label") == mixed-workspace-manual ]]
+[[ $(grep -v '^publisher:enroll$' "$tmp/calls") == $'ls:--json\npublisher:check-workspace\nsecret:set\nsecret:set\ncreate:--clone\nrun:--workdir\nrun:-d\ninspect:'"$name"$'\npublisher:ensure\nexec:-i\nherdr:list\nherdr:add' ]]
 grep -qx 'publisher:enroll' "$tmp/calls"
 record=$(< "$tmp/guest-state/publisher.json")
 [[ $(jq -r '.id' <<< "$record") == "$uuid" ]]
 [[ $(find "$tmp/guest-state" -type f -name publisher.json -perm 0600 -print) ]]
 
-# Repeat in the same workspace, but never register a duplicate profile.
+# An explicit ID is repo-scoped, and a stopped sandbox with that ID is not reused.
 : > "$tmp/calls"
-EXISTING=1 MACHINE_EXISTS=1 misb up manual
+status=0
+output=$(cd ..; EXISTING_NAME="$name" misb up manual 2>&1) || status=$?
+[[ $status == 1 && $output == *'already exists'* && $(< "$tmp/calls") == 'ls:--json' ]]
+
+# A stale saved profile for the same SSH target does not get duplicated.
+: > "$tmp/calls"
+MACHINE_EXISTS=1 misb up manual
 [[ $(< "$tmp/name") == "$name" ]]
 ! grep -q '^herdr:add$' "$tmp/calls"
-for field in cwd kit; do
-  : > "$tmp/calls"
-  if [[ $field == cwd ]]; then
-    ! EXISTING=1 EXISTING_CWD=/other/workspace misb up manual 2>/dev/null
-  else
-    ! EXISTING=1 INSPECT_KIT=/other/kit misb up manual 2>/dev/null
-  fi
-  ! grep -Eq '^(secret|run|herdr):' "$tmp/calls"
-done
 
-# Default ID and project paths do not collide, even for the same basename.
+# Repeated anonymous launches ignore the Herdr workspace and redraw an occupied ID.
+printf '%s\n' a7f3c2 a7f3c2 91cd04 12abef > "$tmp/ids"
+output=$(misb up)
+first=$(< "$tmp/name")
+[[ $first == "${name%-manual}-a7f3c2" && $(< "$tmp/label") == mixed-workspace-a7f3c2 ]]
+[[ $output == *"Creating sandbox mixed-workspace-a7f3c2 ($first)."* ]]
+EXISTING_NAME="$first" misb up
+[[ $(< "$tmp/name") == "${name%-manual}-91cd04" ]]
 misb up
-[[ $(< "$tmp/name") =~ -w12$ ]]
-HERDR_WORKSPACE_ID= misb up
-[[ $(< "$tmp/name") =~ -default$ ]]
-mkdir -p "$tmp/second/subdir"
-git -C "$tmp/second" init -q
-(cd "$tmp/second/subdir"; misb up manual)
-[[ $(< "$tmp/name") != "$name" ]]
+[[ $(< "$tmp/name") == "${name%-manual}-12abef" ]]
+
+# A second checkout can use the same explicit ID without duplicating the Herdr label.
+mkdir -p "$tmp/second/Mixed Workspace/subdir"
+git -C "$tmp/second/Mixed Workspace" init -q
+(cd "$tmp/second/Mixed Workspace/subdir"; EXISTING_NAME="$name" OCCUPIED_LABEL=mixed-workspace-manual misb up manual)
+[[ $(< "$tmp/name") != "$name" && $(< "$tmp/label") == "$(< "$tmp/name")" ]]
 
 # Unsupported workspaces fail without invoking sbx, Herdr, or the publisher.
 for dir in plain linked; do
@@ -178,7 +196,7 @@ for token in '' 'test-secret' 'proxy-ep=proxy.business.githubcopilot.com.evil;te
     'proxy-ep=proxy.attacker.invalid;test-secret' 'proxy-ep=proxy.business.githubcopilot.com/path;test-secret'; do
   : > "$tmp/calls"
   status=0
-  output=$(PI_TOKEN="$token" misb up 2>&1) || status=$?
+  output=$(PI_TOKEN="$token" misb up auth-test 2>&1) || status=$?
   [[ $status != 0 && $output != *test-secret* && $(< "$tmp/calls") == 'ls:--json' ]]
 done
 for args in '--rm' '-bad' 'two args'; do
@@ -189,7 +207,7 @@ for args in '--rm' '-bad' 'two args'; do
 done
 
 # Failure at any stage prevents registration. Invalid enrollment keeps the previous file.
-for stage in PI_STATUS SBX_SECRET_STATUS SBX_COPILOT_STATUS INIT_STATUS DETACH_STATUS ENSURE_STATUS ENROLL_STATUS ENROLL_MALFORMED; do
+for stage in PI_STATUS SBX_SECRET_STATUS SBX_COPILOT_STATUS CREATE_STATUS INIT_STATUS DETACH_STATUS ENSURE_STATUS ENROLL_STATUS ENROLL_MALFORMED; do
   : > "$tmp/calls"
   status=0
   output=$(export "$stage=29"; misb up 2>&1) || status=$?
