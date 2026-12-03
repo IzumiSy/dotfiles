@@ -1,0 +1,205 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { chmod, lstat, mkdir, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { checkWorkspace, createPublisher, enroll, probe } from "../misb/port-publisher.mjs";
+
+const alpha = { id: "00000000-0000-4000-8000-000000000001", name: "sbx-alpha", state: "running" };
+const beta = { id: "00000000-0000-4000-8000-000000000002", name: "sbx-beta", state: "running" };
+const loopback = (port, hostPort, fields = {}) => ({
+  sandbox_port: port, host_port: hostPort, host_ip: "127.0.0.1", protocol: "tcp4", ...fields,
+});
+
+async function listen(t, server) {
+  const started = once(server, "listening");
+  server.listen(0, "127.0.0.1");
+  await started;
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  return server.address().port;
+}
+
+async function fixture(t) {
+  const root = await mkdtemp(join(tmpdir(), "misb-publisher-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const state = join(root, "misb");
+  const sandboxes = { [alpha.name]: { ...alpha }, [beta.name]: { ...beta } };
+  const ports = { [alpha.name]: [], [beta.name]: [] };
+  const calls = [];
+  const opens = [];
+  const controls = {};
+  const run = async (args) => {
+    calls.push(args);
+    if (args[0] === "inspect") return JSON.stringify(sandboxes[args[1]]);
+    if (args[0] === "port" && args[1] === "ls") {
+      await controls.beforeList?.(args[2]);
+      return JSON.stringify(ports[args[2]]);
+    }
+    const [option, command, op, name, spec] = args;
+    assert.deepEqual([option, command], ["--no-input", "port"]);
+    const [binding, protocol] = spec.split("/");
+    const [port, hostPort = 49152, ip] = binding.split(":").reverse();
+    assert.ok(!ip || ip === "127.0.0.1");
+    if (op === "publish") ports[name].push(loopback(Number(port), Number(hostPort), { protocol }));
+    else if (op === "unpublish") ports[name] = ports[name].filter((row) => row.sandbox_port !== Number(port) ||
+      row.host_port !== Number(hostPort) || row.protocol !== protocol || row.host_ip !== ip);
+    else assert.fail(`Unexpected operation: ${op}`);
+    return "";
+  };
+  const credentials = await enroll(alpha.name, alpha.id, { state, run });
+  const second = await enroll(beta.name, beta.id, { state, run });
+  const http = await listen(t, createPublisher({ state, run, open: async (url) => opens.push(url) }));
+  return { state, http, run, calls, opens, ports, credentials, second, sandboxes, controls };
+}
+
+async function rpc({ http, credentials }, op, data = {}, overrides = {}) {
+  const response = await fetch(`http://127.0.0.1:${http}${overrides.path ?? `/v1/${credentials.id}/${op}`}`, {
+    method: overrides.method ?? "POST",
+    headers: {
+      ...(overrides.token === null ? {} : { Authorization: overrides.token ?? `Bearer ${credentials.token}` }),
+      "Content-Type": overrides.type ?? "application/json",
+    },
+    body: overrides.method === "GET" ? undefined : overrides.raw ?? JSON.stringify(data),
+  });
+  return [response.status, await response.json()];
+}
+
+const mutations = (calls) => calls.filter(([first]) => first === "--no-input");
+
+test("a workspace must not include the publisher state, including through a symlink", async (t) => {
+  const f = await fixture(t);
+  const root = join(f.state, "..");
+  const project = join(root, "project");
+  await mkdir(project);
+  const alias = join(root, "alias");
+  await symlink(root, alias);
+  assert.doesNotThrow(() => checkWorkspace(project, f.state));
+  for (const workspace of [f.state, root, alias]) {
+    assert.throws(() => checkWorkspace(workspace, f.state), /must not expose host port-publisher state/);
+  }
+});
+
+test("enrollment is private, stable under repeated enrollment, and rejects unsafe state", async (t) => {
+  const f = await fixture(t);
+  assert.match(f.credentials.token, /^[0-9a-f]{64}$/);
+  assert.notEqual(f.credentials.token, f.second.token);
+  const file = join(f.state, `${alpha.id}.json`);
+  assert.equal((await lstat(f.state)).mode & 0o777, 0o700);
+  assert.equal((await lstat(file)).mode & 0o777, 0o600);
+  assert.deepEqual(await Promise.all(Array.from({ length: 4 }, () => enroll(alpha.name, alpha.id, f))),
+    Array(4).fill(f.credentials));
+  await assert.rejects(enroll("--help", alpha.id, f), /sandbox name and UUID/);
+  await assert.rejects(enroll(alpha.name, beta.id, f), /replaced/);
+  await chmod(file, 0o644);
+  assert.equal((await rpc(f, "list"))[0], 500);
+  await rm(file);
+  await symlink(`${beta.id}.json`, file);
+  await assert.rejects(enroll(alpha.name, alpha.id, f));
+  assert.equal((await rpc(f, "list"))[0], 500);
+});
+
+test("RPC rejects absent/wrong/cross-sandbox credentials and hostile request arguments before invoking sbx", async (t) => {
+  const f = await fixture(t);
+  f.calls.length = 0;
+  for (const token of [null, "Bearer invalid", `bearer ${f.credentials.token}`, `Bearer ${f.second.token}`]) {
+    assert.equal((await rpc(f, "list", {}, { token }))[0], 401);
+  }
+  assert.equal((await rpc(f, "list", {}, { path: `/v1/${beta.id}/list` }))[0], 401);
+  assert.equal((await rpc(f, "list", {}, { path: "/v1/../list" }))[0], 404);
+  assert.equal((await rpc(f, "map", {}, { method: "GET" }))[0], 404);
+  assert.equal((await rpc(f, "list", {}, { type: "text/plain" }))[0], 415);
+  assert.equal((await rpc(f, "list", {}, { raw: "{" }))[0], 400);
+  assert.equal((await rpc(f, "list", {}, { raw: JSON.stringify("x".repeat(1024)) }))[0], 413);
+  for (const data of [{}, { port: "3000", hostPort: null }, { port: 0, hostPort: 80 }, { port: 3000, hostPort: 65536 },
+    { port: 3.14, hostPort: 80 }, { port: 3000, hostPort: 80, name: beta.name }, { port: 3000, hostPort: 80, host: "0.0.0.0" }]) {
+    assert.equal((await rpc(f, "map", data))[0], 400);
+  }
+  assert.equal((await rpc(f, "open", { port: 3000, hostPort: null }))[0], 400);
+  assert.equal((await rpc(f, "open", { port: 3000, hostPort: 80, url: "file:///etc/passwd" }))[0], 400);
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(f.opens, []);
+});
+
+test("list, map, unmap and open use only the enrolled sandbox and exact active loopback TCP mappings", async (t) => {
+  const f = await fixture(t);
+  f.ports[alpha.name] = [
+    loopback(3000, 8000, { status: "active" }),
+    loopback(3000, 8001, { status: "inactive" }),
+    loopback(3000, 8002, { host_ip: "0.0.0.0" }),
+    loopback(3000, 8003, { protocol: "udp4" }),
+    loopback(3000, 8004, { active: false }),
+    loopback(3000, 8005, { protocol: "tcp6", host_ip: "::1" }),
+    loopback(3000, 8006, { protocol: "tcp" }),
+  ];
+  f.ports[beta.name] = [loopback(3000, 9000)];
+  assert.deepEqual(await rpc(f, "list"), [200, [{ port: 3000, hostPort: 8000 }, { port: 3000, hostPort: 8006 }]]);
+  assert.deepEqual(await rpc(f, "map", { port: 3000, hostPort: null }), [200, { port: 3000, hostPort: 8000 }]);
+  for (const hostPort of [8001, 8002, 8003, 8004, 8005, 9000]) {
+    assert.equal((await rpc(f, "open", { port: 3000, hostPort }))[0], 404);
+    assert.equal((await rpc(f, "unmap", { port: 3000, hostPort }))[0], 404);
+  }
+  assert.deepEqual(mutations(f.calls), []);
+  assert.deepEqual(f.opens, []);
+  assert.deepEqual(await rpc(f, "open", { port: 3000, hostPort: 8000 }), [200, { port: 3000, hostPort: 8000 }]);
+  assert.deepEqual(f.opens, ["http://127.0.0.1:8000/"]);
+  assert.deepEqual(await rpc(f, "map", { port: 4000, hostPort: null }), [200, { port: 4000, hostPort: 49152 }]);
+  assert.deepEqual(await rpc(f, "map", { port: 4000, hostPort: 8765 }), [200, { port: 4000, hostPort: 8765 }]);
+  assert.deepEqual(await rpc(f, "unmap", { port: 3000, hostPort: 8006 }), [200, { port: 3000, hostPort: 8006 }]);
+  assert.deepEqual(mutations(f.calls), [
+    ["--no-input", "port", "publish", alpha.name, "4000/tcp4"],
+    ["--no-input", "port", "publish", alpha.name, "127.0.0.1:8765:4000/tcp4"],
+    ["--no-input", "port", "unpublish", alpha.name, "127.0.0.1:8006:3000/tcp"],
+  ]);
+  assert.ok(f.ports[alpha.name].some((row) => row.host_port === 8000));
+  assert.deepEqual(f.ports[beta.name], [loopback(3000, 9000)]);
+});
+
+test("an enrollment cannot act on a stopped or replacement sandbox with the same name", async (t) => {
+  const f = await fixture(t);
+  f.sandboxes[alpha.name].state = "stopped";
+  assert.equal((await rpc(f, "map", { port: 3000, hostPort: null }))[0], 409);
+  f.sandboxes[alpha.name] = { ...alpha, id: beta.id };
+  assert.equal((await rpc(f, "list"))[0], 409);
+  assert.ok(!f.calls.some(([command]) => command !== "inspect"));
+
+  f.sandboxes[alpha.name] = { ...alpha };
+  f.controls.beforeList = () => { f.sandboxes[alpha.name].id = beta.id; };
+  assert.equal((await rpc(f, "map", { port: 3000, hostPort: null }))[0], 409);
+  assert.deepEqual(mutations(f.calls), []);
+});
+
+test("a sandbox cannot overlap its own RPCs but does not block a different sandbox", async (t) => {
+  const f = await fixture(t);
+  let entered, resume;
+  const starting = new Promise((resolve) => { entered = resolve; });
+  const wait = new Promise((resolve) => { resume = resolve; });
+  f.controls.beforeList = async (name) => {
+    if (name === alpha.name) { entered(); await wait; }
+  };
+  const pending = rpc(f, "list");
+  try {
+    await Promise.race([starting, pending.then(() => assert.fail("RPC did not reach the stubbed port list"))]);
+    assert.equal((await rpc(f, "map", { port: 3000, hostPort: null }))[0], 429);
+    assert.deepEqual(await rpc({ ...f, credentials: f.second }, "list"), [200, []]);
+  } finally {
+    resume();
+  }
+  assert.deepEqual(await pending, [200, []]);
+  assert.deepEqual(mutations(f.calls), []);
+});
+
+test("health checks distinguish this publisher from an unrelated localhost listener", async (t) => {
+  const f = await fixture(t);
+  const key = await readFile(join(f.state, "health.key"), "utf8");
+  assert.equal(await probe(key, f.http), "ready");
+  assert.equal(await probe("a".repeat(64), f.http), "other");
+  let received;
+  const other = await listen(t, createServer((req, res) => {
+    received = req.headers;
+    res.end(JSON.stringify({ proof: "a".repeat(64) }));
+  }));
+  assert.equal(await probe(key, other), "other");
+  assert.equal(received.authorization, undefined);
+});

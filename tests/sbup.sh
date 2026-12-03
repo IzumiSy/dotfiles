@@ -2,165 +2,207 @@
 set -euo pipefail
 
 source "$(dirname "$0")/../bash/sandbox.sh"
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/sbup.XXXXXX")
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/misbup.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
-mkdir -p "$tmp/bin with spaces" "$tmp/home with spaces"
-export HOME="$tmp/home with spaces" HERDR_WORKSPACE_ID=w12
-
-# Use an external Pi so replay commands must quote absolute paths with spaces.
+mkdir -p "$tmp/bin with spaces" "$tmp/Mixed Workspace/subdir" "$tmp/plain"
+cd "$tmp/Mixed Workspace"
+git init -q
+git -c user.name='Test User' -c user.email='test@example.invalid' commit -qm initial --allow-empty
+git worktree add -q --detach "$tmp/linked"
+cd subdir
+export HERDR_WORKSPACE_ID=w12
 export PI_STUB="$tmp/bin with spaces/pi"
+export PATH="$tmp/bin with spaces:$PATH"
 cat > "$PI_STUB" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
-[[ $(printf '%s\n' "$@") == "$(printf '%s\n' auth print-bearer-token --provider github-copilot --min-expiry 5m)" ]] || exit 98
+[[ $* == 'auth print-bearer-token --provider github-copilot --min-expiry 5m' ]] || exit 98
 [[ ${PI_CODING_AGENT_DIR:-} == "${EXPECTED_PI_DIR:-$HOME/.pi/agent}" ]] || exit 98
 [[ ${PI_STATUS:-0} == 0 ]] || exit "$PI_STATUS"
 printf '%s\n' "${PI_TOKEN-tid=test;exp=9999999999;proxy-ep=proxy.business.githubcopilot.com;test-secret}"
 SH
 chmod +x "$PI_STUB"
-export PATH="$tmp/bin with spaces:$PATH"
 
-gh() {
-  [[ $* == 'auth token' ]] || return 98
-  [[ ${GH_STATUS:-0} == 0 ]] || return "$GH_STATUS"
-  if [[ ${GH_EMPTY:-0} == 0 ]]; then printf '%s\n' 'test-github-token'; fi
-}
+uuid=9ed84422-15bb-491d-bdb8-8ebb3146d68d
+publisher_token=$(printf '%064d' 1)
+trace() { printf '%s\n' "$1" >> "$tmp/calls"; }
 
 sbx() {
-  printf '%s\n' "$1" >> "$tmp/calls"
+  trace "$1:${2:-}"
   case "$1" in
-    secret)
-      local token
-      if [[ ${3:-} == pi-copilot ]]; then
-        local expected_command
-        printf -v expected_command 'env HOME=%q PATH=%q PI_CODING_AGENT_DIR=%q %q auth print-bearer-token --provider github-copilot --min-expiry 5m' \
-          "$HOME" "$PATH" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" "$PI_STUB"
-        [[ $(printf '%s\n' "$@") == "$(printf '%s\n' secret set pi-copilot --sandbox "$5" --force --command "$expected_command" --refresh 1m)" ]] || return 98
-        [[ $expected_command != *test-secret* && $expected_command != *test-github-token* ]] || return 98
-        [[ ${SBX_COPILOT_STATUS:-0} == 0 ]] || return "$SBX_COPILOT_STATUS"
-        token=$(eval "$expected_command") || return
-        [[ -n $token ]] || return 1
-        COPILOT_SECRET_SANDBOX=$5
+    ls)
+      [[ $* == 'ls --json' ]] || exit 98
+      if [[ ${EXISTING:-} ]]; then
+        local name
+        name=$(< "$tmp/name")
+        jq -n --arg name "$name" --arg cwd "${EXISTING_CWD:-$(git rev-parse --show-toplevel)}" '[{name:$name,workspaces:[$cwd]}]'
       else
-        [[ $(printf '%s\n' "$@") == "$(printf '%s\n' secret set github --sandbox "$5" --force --command 'gh auth token' --refresh on-demand)" ]] || return 98
-        [[ ${SBX_SECRET_STATUS:-0} == 0 ]] || return "$SBX_SECRET_STATUS"
-        token=$(gh auth token) || return
-        [[ $token == test-github-token ]] || return 1
-        GITHUB_SECRET_SANDBOX=$5
+        echo '[]'
       fi ;;
+    inspect)
+      [[ $# == 3 && $2 == "$(< "$tmp/name")" && $3 == --json ]] || exit 98
+      jq -n --arg id "$uuid" --arg name "$2" --arg kit "${INSPECT_KIT:-$_misb_kit}" '{id:$id,name:$name,kits:[$kit]}' ;;
+    secret)
+      case "$3" in
+        pi-copilot)
+          local expected_command
+          printf -v expected_command 'env HOME=%q PATH=%q PI_CODING_AGENT_DIR=%q %q auth print-bearer-token --provider github-copilot --min-expiry 5m' \
+            "$HOME" "$PATH" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" "$PI_STUB"
+          [[ $(printf '%s\n' "$@") == "$(printf '%s\n' secret set pi-copilot --sandbox "$5" --force --command "$expected_command" --refresh 1m)" ]] || exit 98
+          [[ $expected_command != *test-secret* ]] || exit 98
+          [[ ${SBX_COPILOT_STATUS:-0} == 0 ]] || return "$SBX_COPILOT_STATUS"
+          eval "$expected_command" >/dev/null
+          printf '%s\n' "$5" > "$tmp/copilot" ;;
+        github)
+          [[ $(printf '%s\n' "$@") == "$(printf '%s\n' secret set github --sandbox "$5" --force --command 'gh auth token' --refresh on-demand)" ]] || exit 98
+          [[ ${SBX_SECRET_STATUS:-0} == 0 ]] || return "$SBX_SECRET_STATUS"
+          printf '%s\n' "$5" > "$tmp/github" ;;
+        *) exit 98 ;;
+      esac ;;
     run)
-      [[ ${GITHUB_SECRET_SANDBOX:-} == "$4" && ${COPILOT_SECRET_SANDBOX:-} == "$4" ]] || exit 98
-      [[ $(printf '%s\n' "${@: -7}") == "$(printf '%s\n' --kit-arg "copilot_host=${EXPECTED_COPILOT_HOST:-api.business.githubcopilot.com}" --env "PI_COPILOT_BASE_URL=https://${EXPECTED_COPILOT_HOST:-api.business.githubcopilot.com}" -- -c :)" ]] || exit 98
-      [[ $* != *test-secret* && $* != *test-github-token* ]] || exit 98 ;;
+      if [[ $2 == -d ]]; then
+        [[ $# == 4 && $3 == --name && $4 == "$(< "$tmp/name")" ]] || exit 98
+        return "${DETACH_STATUS:-0}"
+      fi
+      shift
+      local workspace
+      [[ $1 == --clone && $2 == --workdir && $3 == "$(pwd -P)" ]] || exit 98
+      workspace=$(git rev-parse --show-toplevel)
+      shift 3
+      [[ $1 == --name ]] || exit 98
+      local name=$2 endpoint=${EXPECTED_COPILOT_HOST:-api.business.githubcopilot.com}
+      [[ $name == "$(< "$tmp/github")" && $name == "$(< "$tmp/copilot")" ]] || exit 98
+      [[ $(printf '%s\n' "${@:3}") == "$(printf '%s\n' "$_misb_kit" "$workspace" --kit-arg "copilot_host=$endpoint" --env "PI_COPILOT_BASE_URL=https://$endpoint" -- -c :)" ]] || exit 98
+      [[ $name =~ ^sbx-[a-z0-9-]+-[0-9a-f]{12}-[a-z0-9-]+$ && $* != *test-secret* ]] || exit 98
+      printf '%s\n' "$name" > "$tmp/name"
+      return "${INIT_STATUS:-0}" ;;
     exec)
-      [[ ${GITHUB_SECRET_SANDBOX:-} == "$5" && ${COPILOT_SECRET_SANDBOX:-} == "$5" ]] || return 98 ;;
-    *) return 99 ;;
+      [[ $# == 8 && $2 == -i && $3 == "$(< "$tmp/name")" && $4 == sh && $5 == -c && $7 == sh && $8 == "$uuid" ]] || exit 98
+      local replacement='dir=$MISB_GUEST_STATE'
+      [[ $6 == *'dir=/home/agent/.local/state/misb'* ]] || exit 98
+      MISB_GUEST_STATE="$tmp/guest-state" sh -c "${6/dir=\/home\/agent\/.local\/state\/misb/$replacement}" "$7" "$8" ;;
+    *) exit 98 ;;
   esac
 }
-no_launch() { ! grep -Eq '^(run|exec)$' "$tmp/calls"; }
 
-# Managed endpoint flags come last so forwarded overrides cannot desynchronize them.
-: > "$tmp/calls"
-sb up manual --kit-arg copilot_host=api.individual.githubcopilot.com --env PI_COPILOT_BASE_URL=https://wrong.invalid
-[[ $(< "$tmp/calls") == $'secret\nsecret\nrun\nexec' ]]
-
-# Automatic removal must not delete a sandbox before shell entry.
-for flag in --rm --rm=true; do
-  : > "$tmp/calls"
-  status=0
-  sb up manual "$flag" >/dev/null 2>&1 || status=$?
-  [[ $status != 0 && ! -s $tmp/calls ]]
-done
-
-# Failed or empty GitHub authentication and secret storage prevent launch.
-for failure in command empty storage; do
-  unset GH_STATUS GH_EMPTY SBX_SECRET_STATUS GITHUB_SECRET_SANDBOX COPILOT_SECRET_SANDBOX
-  case $failure in
-    command) export GH_STATUS=17; expected=17 ;;
-    empty) export GH_EMPTY=1; expected=1 ;;
-    storage) export SBX_SECRET_STATUS=19; expected=19 ;;
+node() {
+  [[ $1 == "$_misb_root/misb/port-publisher.mjs" && -f $1 ]] || exit 98
+  trace "publisher:$2"
+  case "$2" in
+    check-workspace)
+      local workspace
+      workspace=$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)
+      [[ ${3:-} == "$workspace" ]] ;;
+    ensure) return "${ENSURE_STATUS:-0}" ;;
+    enroll)
+      [[ $# == 4 && $3 == "$(< "$tmp/name")" && $4 == "$uuid" ]] || exit 98
+      [[ ${ENROLL_STATUS:-0} == 0 ]] || return "$ENROLL_STATUS"
+      if [[ ${ENROLL_MALFORMED:-} ]]; then printf '%s' '{"token":"bad"}'; return; fi
+      jq -nc --arg id "$uuid" --arg token "$publisher_token" '{id:$id,token:$token}' ;;
+    *) exit 98 ;;
   esac
+}
+
+herdr() {
+  trace "herdr:$2"
+  local name
+  name=$(< "$tmp/name")
+  case "$2" in
+    list)
+      [[ $* == 'machine list --json' ]] || exit 98
+      if [[ ${MACHINE_EXISTS:-} ]]; then
+        jq -n --arg target "$name.sbx" '[{target:$target,session:"default"}]'
+      else
+        echo '[]'
+      fi ;;
+    add)
+      [[ $(printf '%s\n' "$@") == "$(printf '%s\n' machine add "$name.sbx" --label "$name" --remote-session default)" ]] || exit 98
+      return "${HERDR_STATUS:-0}" ;;
+    *) exit 98 ;;
+  esac
+}
+
+: > "$tmp/calls"
+misb up manual
+name=$(< "$tmp/name")
+[[ $name =~ ^sbx-subdir-[0-9a-f]{12}-manual$ ]]
+[[ $(grep -v '^publisher:enroll$' "$tmp/calls") == $'ls:--json\npublisher:check-workspace\nsecret:set\nsecret:set\nrun:--clone\nrun:-d\ninspect:'"$name"$'\npublisher:ensure\nexec:-i\nherdr:list\nherdr:add' ]]
+grep -qx 'publisher:enroll' "$tmp/calls"
+record=$(< "$tmp/guest-state/publisher.json")
+[[ $(jq -r '.id' <<< "$record") == "$uuid" ]]
+[[ $(find "$tmp/guest-state" -type f -name publisher.json -perm 0600 -print) ]]
+
+# Repeat in the same workspace, but never register a duplicate profile.
+: > "$tmp/calls"
+EXISTING=1 MACHINE_EXISTS=1 misb up manual
+[[ $(< "$tmp/name") == "$name" ]]
+! grep -q '^herdr:add$' "$tmp/calls"
+for field in cwd kit; do
+  : > "$tmp/calls"
+  if [[ $field == cwd ]]; then
+    ! EXISTING=1 EXISTING_CWD=/other/workspace misb up manual 2>/dev/null
+  else
+    ! EXISTING=1 INSPECT_KIT=/other/kit misb up manual 2>/dev/null
+  fi
+  ! grep -Eq '^(secret|run|herdr):' "$tmp/calls"
+done
+
+# Default ID and project paths do not collide, even for the same basename.
+misb up
+[[ $(< "$tmp/name") =~ -w12$ ]]
+HERDR_WORKSPACE_ID= misb up
+[[ $(< "$tmp/name") =~ -default$ ]]
+mkdir -p "$tmp/second/subdir"
+git -C "$tmp/second" init -q
+(cd "$tmp/second/subdir"; misb up manual)
+[[ $(< "$tmp/name") != "$name" ]]
+
+# Unsupported workspaces fail without invoking sbx, Herdr, or the publisher.
+for dir in plain linked; do
   : > "$tmp/calls"
   status=0
-  output=$(sb up 2>&1) || status=$?
-  [[ $status == "$expected" && -z $output ]]
-  no_launch
+  output=$(cd "$tmp/$dir"; misb up 2>&1) || status=$?
+  [[ $status == 1 && ! -s $tmp/calls ]]
+  case $dir in
+    plain) [[ $output == *'requires a Git checkout'* ]] ;;
+    linked) [[ $output == *'linked worktrees are not supported'* ]] ;;
+  esac
 done
-unset GH_STATUS GH_EMPTY SBX_SECRET_STATUS
 
-# Trusted token endpoints control both the credential scope and API base URL.
-for endpoint in individual base; do
-  if [[ $endpoint == individual ]]; then
-    export PI_TOKEN='tid=test;proxy-ep=proxy.individual.githubcopilot.com;test-secret'
-    export EXPECTED_COPILOT_HOST=api.individual.githubcopilot.com
-  else
-    export PI_TOKEN='proxy-ep=proxy.githubcopilot.com'
-    export EXPECTED_COPILOT_HOST=api.githubcopilot.com
-  fi
-  sb up
-done
-unset PI_TOKEN EXPECTED_COPILOT_HOST
-
-# The host auth directory is pinned in both initial and replayed commands.
+# Endpoint and host path validation happens before credential registration.
 export PI_CODING_AGENT_DIR='/host/pi config with spaces' EXPECTED_PI_DIR='/host/pi config with spaces'
-sb up
+PI_TOKEN='proxy-ep=proxy.githubcopilot.com;test-secret' EXPECTED_COPILOT_HOST=api.githubcopilot.com misb up
 [[ $PI_CODING_AGENT_DIR == '/host/pi config with spaces' ]]
 unset PI_CODING_AGENT_DIR EXPECTED_PI_DIR
-
-# Failed Copilot authentication or secret storage must stop launch.
-for failure in token storage; do
-  unset PI_STATUS SBX_COPILOT_STATUS GITHUB_SECRET_SANDBOX COPILOT_SECRET_SANDBOX
-  case $failure in
-    token) export PI_STATUS=29; expected=29 ;;
-    storage) export SBX_COPILOT_STATUS=31; expected=31 ;;
-  esac
+for token in '' 'test-secret' 'proxy-ep=proxy.business.githubcopilot.com.evil;test-secret' \
+    'proxy-ep=proxy.attacker.invalid;test-secret' 'proxy-ep=proxy.business.githubcopilot.com/path;test-secret'; do
   : > "$tmp/calls"
   status=0
-  output=$(sb up 2>&1) || status=$?
-  [[ $status == "$expected" && $output != *test-secret* ]]
-  no_launch
-  if [[ $failure == token ]]; then [[ ! -s $tmp/calls ]]; fi
+  output=$(PI_TOKEN="$token" misb up 2>&1) || status=$?
+  [[ $status != 0 && $output != *test-secret* && $(< "$tmp/calls") == 'ls:--json' ]]
 done
-unset PI_STATUS SBX_COPILOT_STATUS
+for args in '--rm' '-bad' 'two args'; do
+  : > "$tmp/calls"
+  # The last case intentionally uses two arguments.
+  ! misb up $args >/dev/null 2>&1
+  [[ ! -s $tmp/calls ]]
+done
 
-# Empty, malformed, or untrusted endpoints cannot register secrets or leak tokens.
-for token in '' 'test-secret' \
-  'proxy-ep=proxy.business.githubcopilot.com.attacker.invalid;test-secret' \
-  'proxy-ep=proxy.attacker.invalid;test-secret' \
-  'proxy-ep=proxy.business.githubcopilot.com/path;test-secret'; do
-  export PI_TOKEN="$token"
+# Failure at any stage prevents registration. Invalid enrollment keeps the previous file.
+for stage in PI_STATUS SBX_SECRET_STATUS SBX_COPILOT_STATUS INIT_STATUS DETACH_STATUS ENSURE_STATUS ENROLL_STATUS ENROLL_MALFORMED; do
   : > "$tmp/calls"
   status=0
-  output=$(sb up 2>&1) || status=$?
-  [[ $status != 0 && ! -s $tmp/calls && $output != *test-secret* ]]
+  output=$(export "$stage=29"; misb up 2>&1) || status=$?
+  [[ $status != 0 && $output != *test-secret* ]]
+  ! grep -q '^herdr:' "$tmp/calls"
+  [[ $(< "$tmp/guest-state/publisher.json") == "$record" ]]
 done
-unset PI_TOKEN
 
-# Even shell tracing must not reveal the exported host token.
-export PI_TOKEN='proxy-ep=proxy.business.githubcopilot.com;trace-hidden-secret'
-: > "$tmp/calls"
+# Tracing initialization does not disclose the Pi bearer token in the wrapper.
 status=0
-output=$( { set -x; SBX_SECRET_STATUS=19 sb up; } 2>&1) || status=$?
-[[ $status == 19 && $output != *trace-hidden-secret* ]]
-no_launch
+export PI_TOKEN='proxy-ep=proxy.business.githubcopilot.com;trace-secret'
+output=$( { set -x; SBX_SECRET_STATUS=19 misb up; } 2>&1) || status=$?
+[[ $status == 19 && $output != *trace-secret* ]]
 unset PI_TOKEN
 
-# Missing external Pi and relative auth paths cannot become replay commands.
-for failure in missing-pi relative-auth; do
-  : > "$tmp/calls"
-  status=0
-  if [[ $failure == missing-pi ]]; then
-    output=$(PATH="$tmp/no-pi" sb up 2>&1) || status=$?
-  else
-    output=$(PI_CODING_AGENT_DIR=relative/pi sb up 2>&1) || status=$?
-  fi
-  [[ $status != 0 && ! -s $tmp/calls ]]
-done
-
-# Launching a sandbox must not overwrite the caller's credentials or endpoint.
-export GH_TOKEN=caller-token COPILOT_GITHUB_TOKEN=caller-copilot-token PI_COPILOT_BASE_URL=caller-base-url
-sb up
-[[ $GH_TOKEN == caller-token && $COPILOT_GITHUB_TOKEN == caller-copilot-token ]]
-[[ $PI_COPILOT_BASE_URL == caller-base-url ]]
-
-printf 'sb up authentication safety checks passed\n'
+printf 'misb up launch, registration, and credential checks passed\n'

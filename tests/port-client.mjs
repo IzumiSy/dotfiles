@@ -1,0 +1,132 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { createRpc, runCommand } from "../sbx/scripts/port-client.mjs";
+
+const id = "7cdfd055-a46a-4872-9e7c-03390d414986";
+const token = "ab".repeat(32);
+const credential = JSON.stringify({ id, token });
+const mapping = { port: 3000, hostPort: 49152 };
+const response = (body, status = 200) => ({ status: 0, stdout: `${JSON.stringify(body)}\n${status}` });
+
+function mockedRpc(curl) {
+  return createRpc({ read: () => credential, curl });
+}
+
+test("RPC sends strict sandbox credentials via stdin and does not follow redirects", () => {
+  const rpc = mockedRpc((binary, args, options) => {
+    assert.equal(binary, "curl");
+    assert.equal(args[0], "--disable");
+    assert.equal(args.at(-1), `http://host.docker.internal:37641/v1/${id}/map`);
+    assert.equal(args[args.indexOf("--config") + 1], "-");
+    assert.deepEqual(JSON.parse(args[args.indexOf("--data-binary") + 1]), { port: 3000, hostPort: null });
+    assert.ok(!args.join(" ").includes(token));
+    assert.ok(!args.includes("--location") && !args.includes("-L"));
+    assert.equal(options.input, `header = "Authorization: Bearer ${token}"\n`);
+    assert.ok(options.timeout > 0);
+    return response(mapping);
+  });
+  assert.deepEqual(rpc("map", { port: 3000, hostPort: null }), mapping);
+});
+
+test("RPC refuses malformed credentials before running curl and sanitizes errors", () => {
+  for (const data of ["not JSON", "null", JSON.stringify({ id, token: `${token}\nheader = 'bad'` }),
+    JSON.stringify({ id: "../../unexpected", token })]) {
+    const rpc = createRpc({ read: () => data, curl: () => assert.fail("curl started") });
+    assert.throws(() => rpc("list"), /credentials; run misb up on the host/);
+  }
+  for (const [result, message] of [
+    [response({ error: token }, 401), /authentication failed/],
+    [response({ error: token }, 403), /network policy/],
+    [response({ error: token }, 302), /request failed/],
+    [{ status: 22, stderr: token }, /Cannot reach/],
+    [{ status: 0, stdout: `proxy response ${token}\n200` }, /Invalid response/],
+  ]) {
+    assert.throws(() => mockedRpc(() => result)("list"), (error) => {
+      assert.doesNotMatch(error.message, new RegExp(token));
+      assert.match(error.message, message);
+      return true;
+    });
+  }
+});
+
+test("RPC validates returned ports and mutation identity", () => {
+  for (const item of [{ ...mapping, hostPort: 0 }, { ...mapping, port: "3000" },
+    { ...mapping, url: "https://outside.invalid" }]) {
+    assert.throws(() => mockedRpc(() => response([item]))("list"), /Invalid response/);
+  }
+  assert.deepEqual(mockedRpc(() => response([mapping]))("list"), [mapping]);
+  assert.throws(() => mockedRpc(() => response({ ...mapping, port: 4000 }))("open", mapping), /Invalid response/);
+  assert.throws(() => mockedRpc(() => response({ ...mapping, hostPort: 4000 }))("unmap", mapping), /Invalid response/);
+});
+
+const reachable = { port: 3000, process: "node", loopback: false };
+const loopback = { port: 9000, process: "private", loopback: true };
+
+test("map groups reachable listeners and accepts blank and explicit numeric host ports", async () => {
+  for (const [input, hostPort] of [["", null], ["09090", 9090]]) {
+    const calls = [];
+    const messages = [];
+    const status = await runCommand("map", {
+      listeners: async () => [loopback, reachable, { ...reachable, process: "worker" }, reachable],
+      choose: (prompt, rows) => {
+        assert.equal(prompt, "Port> ");
+        assert.deepEqual(rows, ["3000\tnode, worker"]);
+        return rows[0];
+      },
+      readHostPort: () => input,
+      rpc: (...args) => { calls.push(args); return { ...mapping, hostPort: hostPort ?? mapping.hostPort }; },
+      print: (message) => messages.push(message),
+    });
+    assert.equal(status, 0);
+    assert.deepEqual(calls, [["map", { port: 3000, hostPort }]]);
+    assert.equal(messages[0], `Mapped: sandbox:3000 → http://127.0.0.1:${hostPort ?? mapping.hostPort}/`);
+  }
+});
+
+test("map never calls RPC for unavailable, forged, cancelled or malformed selections", async () => {
+  const never = () => assert.fail("unexpected action");
+  const opts = { listeners: () => [reachable], choose: (_prompt, rows) => rows[0], rpc: never };
+  await assert.rejects(runCommand("map", { ...opts, listeners: () => [loopback], choose: never }), /No reachable/);
+  await assert.rejects(runCommand("map", { ...opts, choose: () => "9000\tprivate", readHostPort: never }), /listed port/);
+  assert.equal(await runCommand("map", { ...opts, choose: () => null, readHostPort: never }), 130);
+  assert.equal(await runCommand("map", { ...opts, readHostPort: () => null }), 130);
+  for (const input of ["0", "65536", "-1", "1e3", "1/udp"]) {
+    await assert.rejects(runCommand("map", { ...opts, readHostPort: () => input }), /integer from 1 to 65535/);
+  }
+});
+
+test("open and unmap pass exactly the selected mapping; cancellation and stale selection do not mutate", async () => {
+  for (const command of ["open", "unmap"]) {
+    const calls = [];
+    const second = { port: 3000, hostPort: 50001 };
+    const rpc = (...args) => {
+      calls.push(args);
+      return args[0] === "list" ? [mapping, second] : second;
+    };
+    const opts = { rpc, print: () => {}, choose: (_prompt, rows) => rows[1] };
+    assert.equal(await runCommand(command, opts), 0);
+    assert.deepEqual(calls, [["list"], [command, second]]);
+    calls.length = 0;
+    assert.equal(await runCommand(command, { ...opts, choose: () => "" }), 130);
+    await assert.rejects(runCommand(command, { ...opts, choose: () => "3000\thttp://127.0.0.1:22/" }), /listed port/);
+    assert.deepEqual(calls, [["list"], ["list"]]);
+    await assert.rejects(runCommand(command, { ...opts, rpc: () => [] }), /No active loopback/);
+  }
+});
+
+test("extensionless installed command loads its sibling module and rejects non-TTY execution", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "misb-client-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bin = join(dir, "misb");
+  copyFileSync(new URL("../sbx/scripts/port-client.mjs", import.meta.url), bin);
+  copyFileSync(new URL("../sbx/scripts/port-listeners.mjs", import.meta.url), join(dir, "port-listeners.mjs"));
+  const exec = (...args) => spawnSync(process.execPath, [bin, ...args], { encoding: "utf8" });
+  assert.equal(exec("--help").stdout.trim(), "Usage in a sandbox: misb map | unmap | open");
+  const command = exec("map");
+  assert.equal(command.status, 1);
+  assert.match(command.stderr, /require an interactive terminal/);
+});

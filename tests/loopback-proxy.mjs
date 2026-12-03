@@ -7,9 +7,9 @@ import { endianness, networkInterfaces } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { bridgeTargets, createRelay, ingressAddress, parseListeners } from "../sbx/loopback-proxy.mjs";
+import { bridgeTargets, createRelay, ingressAddress, parseListeners } from "../sbx/scripts/loopback-proxy.mjs";
 
-const script = fileURLToPath(new URL("../sbx/loopback-proxy.mjs", import.meta.url));
+const script = fileURLToPath(new URL("../sbx/scripts/loopback-proxy.mjs", import.meta.url));
 const header = "sl local_address rem_address st tx_queue tr retrnsmt uid timeout inode\n";
 function row(bytes, port, state = "0A") {
   bytes = Buffer.from(bytes);
@@ -109,7 +109,7 @@ test("relay binary data with backpressure and preserve replies after a client FI
 
 test("kit packages the proxy and starts it independently of shell sessions", () => {
   const spec = readFileSync(new URL("../sbx/spec.yaml", import.meta.url), "utf8");
-  assert.match(spec, /COPY loopback-proxy\.mjs \/opt\/loopback-proxy\.mjs/);
+  assert.match(spec, /COPY scripts\/loopback-proxy\.mjs \/opt\/loopback-proxy\.mjs/);
   assert.match(spec, /type: com\.docker\.sandbox\/lifecycle@1/);
   assert.match(spec, /command: \[sh, -c, 'exec node \/opt\/loopback-proxy\.mjs >> \/home\/agent\/loopback-proxy\.log 2>&1'\]/);
   assert.match(spec, /user: "1000"\n\s+background: true/);
