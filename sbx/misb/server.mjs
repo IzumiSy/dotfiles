@@ -53,16 +53,17 @@ function checkPrivate(info, mode, kind) {
   }
 }
 
-function prepareState(state) {
+export function prepareState(state = stateDir()) {
   mkdirSync(state, { recursive: true, mode: 0o700 });
   checkPrivate(lstatSync(state), 0o700, "isDirectory");
+  return state;
 }
 
 export function checkWorkspace(workspace, state = stateDir()) {
   prepareState(state);
   const path = relative(realpathSync(workspace), realpathSync(state));
   if (!isAbsolute(path) && path !== ".." && !path.startsWith(`..${sep}`)) {
-    throw new Error("Workspace must not expose host port-publisher state to the sandbox");
+    throw new Error("Workspace must not expose host misb state to the sandbox");
   }
 }
 

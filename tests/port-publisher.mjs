@@ -89,7 +89,7 @@ async function rpc({ http, credentials }, op, data = {}, overrides = {}) {
 
 const mutations = (calls) => calls.filter(([first]) => first === "--no-input");
 
-test("a workspace must not include the publisher state, including through a symlink", async (t) => {
+test("a workspace must not include host misb state, including through a symlink", async (t) => {
   const f = await fixture(t);
   const root = join(f.state, "..");
   const project = join(root, "project");
@@ -98,7 +98,7 @@ test("a workspace must not include the publisher state, including through a syml
   await symlink(root, alias);
   assert.doesNotThrow(() => checkWorkspace(project, f.state));
   for (const workspace of [f.state, root, alias]) {
-    assert.throws(() => checkWorkspace(workspace, f.state), /must not expose host port-publisher state/);
+    assert.throws(() => checkWorkspace(workspace, f.state), /must not expose host misb state/);
   }
 });
 

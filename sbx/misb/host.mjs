@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { accessSync, constants, statSync } from "node:fs";
+import { accessSync, chmodSync, constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync,
+  readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -168,6 +169,83 @@ async function down(args, run) {
   });
 }
 
+function archiveSandbox(name, { sbx, run, runningId }) {
+  const inspect = () => JSON.parse(run(sbx, ["inspect", name, "--json"], { capture: true }));
+  const info = inspect();
+  if (info?.name !== name || typeof info.id !== "string" || !uuid.test(info.id) ||
+      !["running", "stopped"].includes(info.state)) throw new Error("Cannot verify the sandbox to archive.");
+  if (runningId && (info.id !== runningId || info.state !== "running")) {
+    throw new Error("Sandbox is no longer running or has been replaced.");
+  }
+
+  const state = hostPublisher.prepareState();
+  for (const mount of info.host_mounts ?? []) hostPublisher.checkWorkspace(mount.host_path, state);
+  const archives = hostPublisher.prepareState(join(state, "pi-sessions"));
+  const root = hostPublisher.prepareState(join(archives, info.id));
+  const staging = mkdtempSync(join(root, ".staging-"));
+  try {
+    const source = join(staging, "incoming");
+    const snapshot = join(staging, "snapshot");
+    if (info.state === "stopped") console.warn("sbx cp starts stopped sandboxes; this sandbox will be left running.");
+    run(sbx, ["--no-input", "cp", `${name}:/home/agent/.pi/agent/sessions`, source]);
+    const current = inspect();
+    if (current?.id !== info.id || current.name !== name) throw new Error("The sandbox changed during the archive.");
+    mkdirSync(snapshot, { mode: 0o700 });
+    let count = 0;
+    if (lstatSync(source, { throwIfNoEntry: false })?.isDirectory()) {
+      // Pi stores sessions one directory per working directory. Never follow copied symlinks.
+      for (const cwd of readdirSync(source, { withFileTypes: true }).filter((entry) => entry.isDirectory())) {
+        const dir = join(source, cwd.name);
+        const sessions = readdirSync(dir, { withFileTypes: true })
+          .filter((entry) => entry.isFile() && entry.name.endsWith(".jsonl"));
+        if (!sessions.length) continue;
+        const target = join(snapshot, cwd.name);
+        mkdirSync(target, { mode: 0o700 });
+        for (const file of sessions) {
+          const destination = join(target, file.name);
+          copyFileSync(join(dir, file.name), destination, constants.COPYFILE_EXCL);
+          chmodSync(destination, 0o600);
+          count++;
+        }
+      }
+    }
+    if (!count) throw new Error("No Pi session files found in the default session directory.");
+    const archivedAt = new Date().toISOString();
+    writeFileSync(join(snapshot, "sandbox.json"), `${JSON.stringify({ id: info.id, name, archivedAt })}\n`, { flag: "wx", mode: 0o600 });
+    const destination = join(root, `${archivedAt.replaceAll(":", "-")}-${basename(staging).slice(".staging-".length)}`);
+    renameSync(snapshot, destination);
+    console.log(`Archived ${count} Pi session file(s) to ${destination}`);
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
+}
+
+function archive(args, run) {
+  const [name] = args;
+  if (args.length > 1 || (name !== undefined && !namePattern.test(name))) {
+    throw new Error("Usage: misb archive [sandbox-name]");
+  }
+  const sbx = findTool("sbx");
+  if (name !== undefined) return archiveSandbox(name, { sbx, run });
+
+  const inventory = JSON.parse(run(sbx, ["ls", "--json"], { capture: true }));
+  if (!Array.isArray(inventory)) throw new Error("Invalid sbx inventory.");
+  const running = inventory.filter((row) => row?.status === "running" && row.name !== "sbx-kit-builder");
+  if (running.some((row) => typeof row.name !== "string" || !namePattern.test(row.name) ||
+      typeof row.id !== "string" || !uuid.test(row.id))) throw new Error("Invalid running sandbox in sbx inventory.");
+  if (!running.length) console.log("No running sandboxes to archive.");
+  let status = 0;
+  for (const { name, id } of running) {
+    try {
+      archiveSandbox(name, { sbx, run, runningId: id });
+    } catch (error) {
+      console.error(`Could not archive ${name}: ${error.message || `sbx exited with status ${error.exitCode}`}`);
+      status = 1;
+    }
+  }
+  return status;
+}
+
 async function service(args, publisher) {
   const [command] = args;
   const commands = {
@@ -195,6 +273,7 @@ export function hostCommands({ run = runCommand, publisher = hostPublisher,
     down: (args) => down(args, run),
     ls: passthrough("ls"),
     prune: passthrough("prune"),
+    archive: (args) => archive(args, run),
     service: (args) => service(args, publisher),
   };
 }

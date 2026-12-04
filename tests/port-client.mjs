@@ -152,7 +152,7 @@ test("installed CLI resolves the sandbox client without packaging host commands"
   symlinkSync("cli.mjs", bin);
   const exec = (...args) => spawnSync(process.execPath, [bin, ...args], { encoding: "utf8" });
   assert.equal(exec("--help").stdout.trim(), "Usage in a sandbox: misb map | unmap | open | exit");
-  for (const command of ["serve", "service", "up", "client", "toString"]) assert.equal(exec(command).status, 1);
+  for (const command of ["serve", "service", "archive", "up", "client", "toString"]) assert.equal(exec(command).status, 1);
   for (const command of ["map", "unmap", "open", "exit"]) {
     const result = exec(command);
     assert.equal(result.status, 1);
