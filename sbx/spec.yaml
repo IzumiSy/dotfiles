@@ -75,9 +75,12 @@ build: |
       test "$(/home/agent/.local/bin/herdr --version)" = "herdr $version"
   ENV PATH="/home/agent/.local/bin:$PATH"
 
-  # Sandbox-side port commands; the publisher itself stays on the host.
-  COPY scripts/port-listeners.mjs /usr/local/bin/port-listeners.mjs
-  COPY --chmod=0755 scripts/port-client.mjs /usr/local/bin/misb
+  # Install only the client side of misb, not the host controller or publisher.
+  COPY misb/client.mjs misb/port-listeners.mjs /usr/local/lib/misb/
+  COPY --chmod=0755 misb/cli.mjs /usr/local/lib/misb/cli.mjs
+  USER root
+  RUN ln -s /usr/local/lib/misb/cli.mjs /usr/local/bin/misb
+  USER agent
 
   # Shell startup and host-proxied Copilot configuration.
   COPY scripts/loopback-proxy.mjs /opt/loopback-proxy.mjs

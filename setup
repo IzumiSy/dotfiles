@@ -20,6 +20,7 @@ LINKS=(
   "_vimrc:$HOME/.vimrc"
   "_tmux.conf:$HOME/.tmux.conf"
   "_bashrc:$HOME/.bashrc"
+  "sbx/misb/cli.mjs:$HOME/.local/bin/misb"
   "_starship.toml:$HOME/.starship.toml"
   "_alacritty.toml:$HOME/.alacritty.toml"
   "herdr/config.toml:$HOME/.config/herdr/config.toml"

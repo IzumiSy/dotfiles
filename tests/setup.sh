@@ -45,6 +45,7 @@ mkdir "$HOME"
 printf '[core]\n\tcheckstat = minimal\n' > "$HOME/.gitconfig"
 cp "$HOME/.gitconfig" "$tmp/expected.gitconfig"
 bash "$root/setup" >/dev/null
+[[ $(readlink "$HOME/.local/bin/misb") == "$root/sbx/misb/cli.mjs" && -x "$HOME/.local/bin/misb" ]]
 cmp "$tmp/expected.gitconfig" "$HOME/.gitconfig"
 bash "$root/setup" uninstall >/dev/null
 [[ -z $(find "$HOME" -type l -print) ]]

@@ -1,0 +1,69 @@
+# misb
+
+`misb` manages Docker Sandboxes for Pi and Herdr. The host controller starts a
+port publisher as needed; the Sandbox client asks it to publish ports or open
+URLs in the host browser. The Kit installs the shared CLI entry point and
+client modules, not the host controller or publisher.
+
+## Host setup (once)
+
+Install Docker Sandboxes (`sbx`), Herdr, Node.js, `peco`, `gh`, Git, and Pi.
+From the dotfiles checkout:
+
+```bash
+./setup install sbx/misb/cli.mjs
+sbx login
+sbx setup ssh
+# If not already signed in:
+gh auth login
+pi auth login github-copilot
+```
+
+The installer links `~/.local/bin/misb`. The dotfiles Bash configuration
+adds that directory to `PATH`; add it yourself if using another shell. If
+upgrading from the Bash function, open a fresh shell so it no longer shadows
+the executable. On the first interactive launch, `sbx` may ask you to approve
+GitHub and Copilot credentials for their specified domains.
+
+## Host commands
+
+| Command | Purpose |
+| --- | --- |
+| `misb up [id]` | Create and initialize a private Sandbox clone, start it detached, and register it in Herdr. |
+| `misb down` | Select a running Sandbox with `peco` and stop it. The internal Kit builder is excluded. |
+| `misb ls [args...]` | Pass arguments directly to `sbx ls`. |
+| `misb prune [args...]` | Pass arguments directly to `sbx prune`; saved Herdr Machine profiles are not removed. |
+
+Run `misb up` from a main Git checkout or one of its subdirectories. It does
+not support linked worktrees and does not fall back to a read/write host mount.
+Each invocation creates a separate Sandbox. Omit the ID to get a new six-digit
+hex ID, or pass a task name, such as `misb up docs`. An existing Sandbox with
+the same ID in this checkout, even a stopped one, is an error. The full name
+printed at startup is `sbx-<repository>-<path hash>-<id>`; Herdr normally shows
+`<repository>-<id>`.
+
+Open a Herdr workspace on that Machine and run `pi` in a pane. To resume a
+stopped Sandbox, use `sbx run -d --name <sandbox-name>` and its existing Herdr
+profile. To forget a profile, use `herdr machine list` and
+`herdr machine remove <profile-id>`.
+
+`misb up` starts the shared host publisher as needed; `misb down` leaves it
+running. After a host restart, run `node sbx/misb/server.mjs ensure` from the
+checkout to start the publisher again without creating another Sandbox.
+Background publisher logs stay in
+`${XDG_STATE_HOME:-$HOME/.local/state}/misb/port-publisher.log`.
+
+## Sandbox commands
+
+| Command | Purpose |
+| --- | --- |
+| `misb map` | Select a reachable TCP listener, then enter a host port or leave it blank to reuse a mapping or let Docker assign one. |
+| `misb unmap` | Select and remove an active loopback TCP mapping for this Sandbox. |
+| `misb open` | Select an active loopback TCP mapping and open its HTTP URL in the host browser. |
+
+Port commands only handle IPv4 loopback TCP mappings and HTTP URLs. If a
+localhost-only listener does not show up immediately, wait about a second for
+the Kit's relay or bind the service to `0.0.0.0` inside the Sandbox.
+
+Existing Sandbox enrollments and the RPC protocol are unchanged. See the
+[Kit README](../README.md) for the network and credential boundaries.

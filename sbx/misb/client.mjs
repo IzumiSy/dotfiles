@@ -1,15 +1,12 @@
-#!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { pathToFileURL } from "node:url";
 import { scan } from "./port-listeners.mjs";
 
 const credentialsPath = "/home/agent/.local/state/misb/publisher.json";
 const endpoint = "http://host.docker.internal:37641";
 const idPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const tokenPattern = /^[0-9a-f]{64}$/;
-const commands = ["map", "unmap", "open"];
 const isPort = (port) => Number.isInteger(port) && port > 0 && port <= 65535;
 const isMapping = (value) => value && typeof value === "object" && !Array.isArray(value) &&
   Object.keys(value).length === 2 && isPort(value.port) && isPort(value.hostPort);
@@ -23,7 +20,9 @@ export function createRpc({ read = () => readFileSync(credentialsPath, "utf8"), 
         typeof credential.token !== "string" || !tokenPattern.test(credential.token)) {
       throw new Error("Missing or invalid port-publisher credentials; run misb up on the host.");
     }
-    if (operation !== "list" && !commands.includes(operation)) throw new Error("Unknown port-publisher operation.");
+    if (operation !== "list" && (typeof operation !== "string" || !Object.hasOwn(portCommands, operation))) {
+      throw new Error("Unknown port-publisher operation.");
+    }
     // Let curl use Docker's proxy environment, but never read user curl config or put the token in argv.
     const response = curl("curl", ["--disable", "--silent", "--connect-timeout", "3", "--max-time", "45",
       "--max-filesize", "32768", "--config", "-", "--header", "Content-Type: application/json",
@@ -71,53 +70,58 @@ function askHostPort() {
   });
 }
 
-export async function runCommand(command, {
-  rpc = createRpc(), listeners = scan, choose = pick, readHostPort = askHostPort, print = console.log,
-} = {}) {
-  const rows = new Map();
-  if (command === "map") {
-    const owners = new Map();
-    for (const { port, process, loopback } of await listeners()) {
-      if (loopback || !isPort(port)) continue;
-      if (!owners.has(port)) owners.set(port, new Set());
-      owners.get(port).add(process);
-    }
-    for (const [port, names] of owners) rows.set(`${port}\t${[...names].join(", ")}`, { port });
-    if (!rows.size) throw new Error("No reachable IPv4 TCP listeners; start the service or bind it to 0.0.0.0.");
-  } else {
-    for (const mapping of await rpc("list")) rows.set(`${mapping.port}\t${urlFor(mapping)}`, mapping);
-    if (!rows.size) throw new Error("No active loopback TCP mappings; run misb map first.");
-  }
-  const choice = await choose({ map: "Port> ", unmap: "Unmap> ", open: "Open> " }[command], [...rows.keys()]);
-  if (!choice) return 130;
-  const selected = rows.get(choice);
-  if (!selected) throw new Error("Select exactly one listed port.");
+async function selectPort(choose, prompt, rows) {
+  const choice = await choose(prompt, [...rows.keys()]);
+  if (!choice) return null;
+  if (!rows.has(choice)) throw new Error("Select exactly one listed port.");
+  return rows.get(choice);
+}
 
-  const { port } = selected;
-  let { hostPort } = selected;
-  if (command === "map") {
-    const input = await readHostPort();
-    if (input === null) return 130;
-    hostPort = input === "" ? null : Number(input);
-    if (input !== "" && (!/^\d{1,5}$/.test(input) || !isPort(hostPort))) {
-      throw new Error("Host port must be an integer from 1 to 65535, or blank for auto.");
-    }
+async function mapPort({ rpc, listeners, choose, readHostPort, print }) {
+  const owners = new Map();
+  for (const { port, process, loopback } of await listeners()) {
+    if (loopback || !isPort(port)) continue;
+    if (!owners.has(port)) owners.set(port, new Set());
+    owners.get(port).add(process);
   }
-  const mapping = await rpc(command, { port, hostPort });
-  print(`${{ map: "Mapped", unmap: "Unmapped", open: "Opened" }[command]}: sandbox:${port} → ${urlFor(mapping)}`);
+  if (!owners.size) throw new Error("No reachable IPv4 TCP listeners; start the service or bind it to 0.0.0.0.");
+  const rows = new Map([...owners].map(([port, names]) => [`${port}\t${[...names].join(", ")}`, port]));
+  const port = await selectPort(choose, "Port> ", rows);
+  if (port === null) return 130;
+
+  const input = await readHostPort();
+  if (input === null) return 130;
+  const hostPort = input === "" ? null : Number(input);
+  if (input !== "" && (!/^\d{1,5}$/.test(input) || !isPort(hostPort))) {
+    throw new Error("Host port must be an integer from 1 to 65535, or blank for auto.");
+  }
+  const mapping = await rpc("map", { port, hostPort });
+  print(`Mapped: sandbox:${port} → ${urlFor(mapping)}`);
   return 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
-  const [command = "help", ...extra] = process.argv.slice(2);
-  const usage = "Usage in a sandbox: misb map | unmap | open";
-  try {
-    if (!extra.length && ["help", "-h", "--help"].includes(command)) console.log(usage);
-    else if (extra.length || !commands.includes(command)) throw new Error(usage);
-    else if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error("misb port commands require an interactive terminal.");
-    else process.exitCode = await runCommand(command);
-  } catch (error) {
-    console.error(error.message);
-    process.exitCode = 1;
-  }
+async function useMapping(operation, prompt, verb, { rpc, choose, print }) {
+  const rows = new Map((await rpc("list")).map((mapping) => [`${mapping.port}\t${urlFor(mapping)}`, mapping]));
+  if (!rows.size) throw new Error("No active loopback TCP mappings; run misb map first.");
+  const selected = await selectPort(choose, prompt, rows);
+  if (selected === null) return 130;
+
+  const { port, hostPort } = selected;
+  const mapping = await rpc(operation, { port, hostPort });
+  print(`${verb}: sandbox:${port} → ${urlFor(mapping)}`);
+  return 0;
+}
+
+export const portCommands = Object.freeze({
+  map: mapPort,
+  unmap: (io) => useMapping("unmap", "Unmap> ", "Unmapped", io),
+  open: (io) => useMapping("open", "Open> ", "Opened", io),
+});
+
+export function clientCommands(usage) {
+  return Object.fromEntries(Object.entries(portCommands).map(([name, handler]) => [name, (args) => {
+    if (args.length) throw new Error(usage);
+    if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error("misb port commands require an interactive terminal.");
+    return handler({ rpc: createRpc(), listeners: scan, choose: pick, readHostPort: askHostPort, print: console.log });
+  }]));
 }

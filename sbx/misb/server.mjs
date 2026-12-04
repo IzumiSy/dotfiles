@@ -280,7 +280,7 @@ export function probe(key, port = listenPort) {
   });
 }
 
-async function ensure(state) {
+export async function ensure(state = stateDir()) {
   prepareState(state);
   const key = healthKey(state);
   const status = await probe(key);
@@ -309,19 +309,20 @@ async function ensure(state) {
   throw new Error(`Port publisher did not start; see ${path}`);
 }
 
+function serve() {
+  const server = createPublisher();
+  server.on("error", (error) => { console.error(`Port publisher: ${error.code ?? "listen failed"}`); process.exitCode = 1; });
+  server.listen(listenPort, host);
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const [command, ...args] = process.argv.slice(2);
+  const handlers = { ensure, serve };
   try {
-    if (command === "enroll" && args.length === 2) console.log(JSON.stringify(await enroll(...args)));
-    else if (command === "check-workspace" && args.length === 1) checkWorkspace(args[0]);
-    else if (command === "ensure" && !args.length) await ensure(stateDir());
-    else if (command === "serve" && !args.length) {
-      const server = createPublisher();
-      server.on("error", (error) => { console.error(`Port publisher: ${error.code ?? "listen failed"}`); process.exitCode = 1; });
-      server.listen(listenPort, host);
-    } else throw new Error("Usage: port-publisher.mjs check-workspace DIR | ensure | serve | enroll NAME UUID");
+    if (args.length || !Object.hasOwn(handlers, command)) throw new Error("Usage: node server.mjs ensure | serve");
+    await handlers[command]();
   } catch (error) {
-    console.error(error instanceof SyntaxError ? "Invalid port-publisher state or sbx response" : error.message);
+    console.error(error instanceof SyntaxError ? "Invalid port-publisher state" : error.message);
     process.exitCode = 1;
   }
 }

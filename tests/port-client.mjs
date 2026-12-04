@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { createRpc, runCommand } from "../sbx/scripts/port-client.mjs";
+import { createRpc, portCommands } from "../sbx/misb/client.mjs";
 
 const id = "7cdfd055-a46a-4872-9e7c-03390d414986";
 const token = "ab".repeat(32);
@@ -53,7 +53,10 @@ test("RPC refuses malformed credentials before running curl and sanitizes errors
   }
 });
 
-test("RPC validates returned ports and mutation identity", () => {
+test("RPC validates operations, returned ports, and mutation identity", () => {
+  for (const operation of ["constructor", "serve", ["map"]]) {
+    assert.throws(() => mockedRpc(() => assert.fail("curl started"))(operation), /Unknown port-publisher operation/);
+  }
   for (const item of [{ ...mapping, hostPort: 0 }, { ...mapping, port: "3000" },
     { ...mapping, url: "https://outside.invalid" }]) {
     assert.throws(() => mockedRpc(() => response([item]))("list"), /Invalid response/);
@@ -70,7 +73,7 @@ test("map groups reachable listeners and accepts blank and explicit numeric host
   for (const [input, hostPort] of [["", null], ["09090", 9090]]) {
     const calls = [];
     const messages = [];
-    const status = await runCommand("map", {
+    const status = await portCommands.map({
       listeners: async () => [loopback, reachable, { ...reachable, process: "worker" }, reachable],
       choose: (prompt, rows) => {
         assert.equal(prompt, "Port> ");
@@ -90,43 +93,54 @@ test("map groups reachable listeners and accepts blank and explicit numeric host
 test("map never calls RPC for unavailable, forged, cancelled or malformed selections", async () => {
   const never = () => assert.fail("unexpected action");
   const opts = { listeners: () => [reachable], choose: (_prompt, rows) => rows[0], rpc: never };
-  await assert.rejects(runCommand("map", { ...opts, listeners: () => [loopback], choose: never }), /No reachable/);
-  await assert.rejects(runCommand("map", { ...opts, choose: () => "9000\tprivate", readHostPort: never }), /listed port/);
-  assert.equal(await runCommand("map", { ...opts, choose: () => null, readHostPort: never }), 130);
-  assert.equal(await runCommand("map", { ...opts, readHostPort: () => null }), 130);
+  await assert.rejects(portCommands.map({ ...opts, listeners: () => [loopback], choose: never }), /No reachable/);
+  await assert.rejects(portCommands.map({ ...opts, choose: () => "9000\tprivate", readHostPort: never }), /listed port/);
+  assert.equal(await portCommands.map({ ...opts, choose: () => null, readHostPort: never }), 130);
+  assert.equal(await portCommands.map({ ...opts, readHostPort: () => null }), 130);
   for (const input of ["0", "65536", "-1", "1e3", "1/udp"]) {
-    await assert.rejects(runCommand("map", { ...opts, readHostPort: () => input }), /integer from 1 to 65535/);
+    await assert.rejects(portCommands.map({ ...opts, readHostPort: () => input }), /integer from 1 to 65535/);
   }
 });
 
 test("open and unmap pass exactly the selected mapping; cancellation and stale selection do not mutate", async () => {
-  for (const command of ["open", "unmap"]) {
+  for (const [command, prompt, verb] of [["open", "Open> ", "Opened"], ["unmap", "Unmap> ", "Unmapped"]]) {
+    const handler = portCommands[command];
     const calls = [];
+    const messages = [];
     const second = { port: 3000, hostPort: 50001 };
     const rpc = (...args) => {
       calls.push(args);
       return args[0] === "list" ? [mapping, second] : second;
     };
-    const opts = { rpc, print: () => {}, choose: (_prompt, rows) => rows[1] };
-    assert.equal(await runCommand(command, opts), 0);
+    const opts = { rpc, print: (message) => messages.push(message), choose: (label, rows) => {
+      assert.equal(label, prompt);
+      return rows[1];
+    } };
+    assert.equal(await handler(opts), 0);
     assert.deepEqual(calls, [["list"], [command, second]]);
+    assert.deepEqual(messages, [`${verb}: sandbox:3000 → http://127.0.0.1:50001/`]);
     calls.length = 0;
-    assert.equal(await runCommand(command, { ...opts, choose: () => "" }), 130);
-    await assert.rejects(runCommand(command, { ...opts, choose: () => "3000\thttp://127.0.0.1:22/" }), /listed port/);
+    assert.equal(await handler({ ...opts, choose: () => "" }), 130);
+    await assert.rejects(handler({ ...opts, choose: () => "3000\thttp://127.0.0.1:22/" }), /listed port/);
     assert.deepEqual(calls, [["list"], ["list"]]);
-    await assert.rejects(runCommand(command, { ...opts, rpc: () => [] }), /No active loopback/);
+    await assert.rejects(handler({ ...opts, rpc: () => [] }), /No active loopback/);
   }
 });
 
-test("extensionless installed command loads its sibling module and rejects non-TTY execution", (t) => {
+test("installed CLI resolves the sandbox client without packaging host commands", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "misb-client-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const file of ["cli.mjs", "client.mjs", "port-listeners.mjs"]) {
+    copyFileSync(new URL(`../sbx/misb/${file}`, import.meta.url), join(dir, file));
+  }
   const bin = join(dir, "misb");
-  copyFileSync(new URL("../sbx/scripts/port-client.mjs", import.meta.url), bin);
-  copyFileSync(new URL("../sbx/scripts/port-listeners.mjs", import.meta.url), join(dir, "port-listeners.mjs"));
+  symlinkSync("cli.mjs", bin);
   const exec = (...args) => spawnSync(process.execPath, [bin, ...args], { encoding: "utf8" });
   assert.equal(exec("--help").stdout.trim(), "Usage in a sandbox: misb map | unmap | open");
-  const command = exec("map");
-  assert.equal(command.status, 1);
-  assert.match(command.stderr, /require an interactive terminal/);
+  for (const command of ["serve", "up", "client", "toString"]) assert.equal(exec(command).status, 1);
+  for (const command of ["map", "unmap", "open"]) {
+    const result = exec(command);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /require an interactive terminal/);
+  }
 });

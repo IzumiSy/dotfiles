@@ -20,7 +20,7 @@ source "$_dotfiles_bash_dir/base.sh"
 if exists /opt/homebrew/bin/brew ; then
   eval $(/opt/homebrew/bin/brew shellenv)
 fi
-source "$_dotfiles_bash_dir/sandbox.sh"
+export PATH="$HOME/.local/bin:$PATH"
 source "$_dotfiles_bash_dir/nvm.sh"
 source "$_dotfiles_bash_dir/rbenv.sh"
 source "$_dotfiles_bash_dir/cargo.sh"

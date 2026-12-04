@@ -6,7 +6,7 @@ import { createServer } from "node:net";
 import { endianness, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { scan } from "../sbx/scripts/port-listeners.mjs";
+import { scan } from "../sbx/misb/port-listeners.mjs";
 
 const tmp = mkdtempSync(join(tmpdir(), "port-listeners-"));
 after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -121,7 +121,7 @@ test("runs as a file and through ESM stdin without importing project modules", (
   mkdirSync(shadow);
   writeFileSync(join(shadow, "package.json"), '{"type":"commonjs"}');
   writeFileSync(join(shadow, "fs.js"), 'throw new Error("project fs.js imported");\n');
-  const source = readFileSync(new URL("../sbx/scripts/port-listeners.mjs", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../sbx/misb/port-listeners.mjs", import.meta.url), "utf8");
   // Change only the default proc root so the CLI can be checked on macOS too.
   assert.ok(source.includes('procRoot = "/proc"'));
   const input = source.replace('procRoot = "/proc"', `procRoot = ${JSON.stringify(root)}`);

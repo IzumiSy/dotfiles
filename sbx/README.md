@@ -1,7 +1,7 @@
 # Sandbox Kit
 
 [`spec.yaml`](spec.yaml) packages the sandbox-side code in [`scripts/`](scripts/).
-For installation and everyday commands, see the [misb README](../misb/README.md).
+For installation and everyday commands, see the [misb README](misb/README.md).
 
 ## Image and startup
 
@@ -37,7 +37,7 @@ via `misb up`, the port commands do not have publisher credentials.
 
 ```mermaid
 flowchart LR
-  G["Sandbox: misb map / unmap / open"] -->|"HTTP RPC via host.docker.internal:37641"| H["Host: port-publisher on 127.0.0.1"]
+  G["Sandbox: misb map / unmap / open"] -->|"HTTP RPC via host.docker.internal:37641"| H["Host: misb publisher on 127.0.0.1"]
   H -->|"Only the enrolled sandbox"| S["sbx port"]
   H -->|"Only the selected loopback HTTP URL"| B["Host browser"]
 ```
@@ -45,14 +45,14 @@ flowchart LR
 [`loopback-proxy.mjs`](scripts/loopback-proxy.mjs) runs independently of shell
 sessions. It relays loopback-only TCP listeners onto the sandbox's default-route
 IPv4 interface at the same port. This makes them visible to
-[`port-listeners.mjs`](scripts/port-listeners.mjs) and reachable from `sbx port
+[`port-listeners.mjs`](misb/port-listeners.mjs) and reachable from `sbx port
 publish`; the relay does **not** publish a host port by itself. Relay logs are
 in `~/loopback-proxy.log` inside the sandbox.
 
-[`port-client.mjs`](scripts/port-client.mjs) is installed as `misb` inside the
-sandbox. The Kit allows RPC to `localhost:37641`, which `sbx` reaches from the
-sandbox via `host.docker.internal`. The
-[host publisher](../misb/port-publisher.mjs) checks each sandbox's bearer token
+The Kit installs only the [`misb` entry point](misb/cli.mjs) and its
+[client modules](misb/client.mjs). It allows RPC to `localhost:37641`, which
+`sbx` reaches from the sandbox via `host.docker.internal`. The
+[host server](misb/server.mjs) checks each sandbox's bearer token
 against its immutable ID. Requests can act only on that sandbox's IPv4
 loopback TCP mappings; they cannot supply arbitrary host addresses or URLs.
 An enrolled sandbox can request host browser windows, so only open apps you

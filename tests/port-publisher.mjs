@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { checkWorkspace, createPublisher, enroll, probe } from "../misb/port-publisher.mjs";
+import { checkWorkspace, createPublisher, enroll, probe } from "../sbx/misb/server.mjs";
 
 const alpha = { id: "00000000-0000-4000-8000-000000000001", name: "sbx-alpha", state: "running" };
 const beta = { id: "00000000-0000-4000-8000-000000000002", name: "sbx-beta", state: "running" };
