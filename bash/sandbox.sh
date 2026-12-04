@@ -1,61 +1,80 @@
-# Pi sandbox shortcuts
-function sb() {
+# Local Docker Sandbox and Herdr machine commands.
+_misb_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+_misb_kit="$_misb_root/sbx"
+
+function misb() {
   local subcommand="${1:-help}"
   if (( $# > 0 )); then shift; fi
   case "$subcommand" in
-    up) _sb_up "$@" ;;
-    shell) _sb_shell "$@" ;;
-    down) _sb_down "$@" ;;
-    status) _sb_status "$@" ;;
-    map) _sb_map "$@" ;;
-    unmap) _sb_unmap "$@" ;;
-    open) _sb_open "$@" ;;
+    up) _misb_up "$@" ;;
+    down) _misb_down "$@" ;;
+    ls|prune) sbx "$subcommand" "$@" ;;
     help|-h|--help)
       printf '%s\n' \
-        'Usage: sb <command> [arguments...]' '' \
-        '  up [id] [sbx arguments...] [-- bash arguments...]  Initialize and enter Bash' \
-        '  shell [id] [bash arguments...]                    Open another Bash shell' \
-        '  down [id] [sbx arguments...]                      Stop without removing' \
-        '  status [id] [sbx arguments...]                    Inspect the sandbox' \
-        '  map [id]                                         Interactively publish a port' \
-        '  unmap [id]                                       Interactively unpublish a port' \
-        '  open [id]                                        Select a published port and open a browser' \
-        '  help                                             Show this help' '' \
-        'up/shell/down/status IDs default to HERDR_WORKSPACE_ID.' \
-        'map/unmap/open select a sandbox: positional ID, otherwise the Herdr workspace ID, otherwise all.' ;;
-    *)
-      printf 'Unknown sb command: %s\n' "$subcommand" >&2
-      sb help >&2
-      return 1 ;;
+        'Usage: misb <command> [arguments...]' '' \
+        '  up [id]         Create a new sandbox here and register it with Herdr' \
+        '  down            Select a running sandbox to stop' \
+        '  ls [args...]    Run sbx ls' \
+        '  prune [args...] Run sbx prune' '' \
+        'Without an id, up generates a six-character hex ID. Existing names are not reused.' \
+        'Run misb map, unmap, or open inside the sandbox.' ;;
+    *) printf 'Unknown misb command: %s\n' "$subcommand" >&2; return 1 ;;
   esac
 }
 
-# shortcut: directory basenames must be unique within an ID; use path-based names if they collide.
-_sb_map_ports_script="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../sbx" && pwd)/sbpmap-ports.mjs"
-function _sb_up() {
-  local id="${1:-${HERDR_WORKSPACE_ID:-}}"
-  if [[ -z $id ]]; then
-    echo 'Usage: sb up [id] [sbx arguments...] [-- bash arguments...] (id is required when HERDR_WORKSPACE_ID is unset)' >&2
+function _misb_up() {
+  local id="${1-}" tool cwd slug hash name kit="$_misb_kit"
+  if (( $# > 1 )) || { (( $# == 1 )) && [[ ${#id} -gt 20 || ! $id =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]]; }; then
+    echo 'Usage: misb up [id] (1–20 lowercase letters, digits, or internal hyphens)' >&2
     return 1
   fi
-  if (( $# > 0 )); then
-    shift
-  fi
-  local sbx_argc=0 arg
-  for arg in "$@"; do
-    case "$arg" in
-      --) break ;;
-      -d|--detach|--detach=*|--rm|--rm=*)
-        echo 'sb up opens a shell; use sbx directly for --detach or --rm.' >&2
-        return 1 ;;
-    esac
-    ((sbx_argc += 1))
+  for tool in sbx herdr jq node git shasum; do
+    command -v "$tool" >/dev/null 2>&1 || { printf 'misb up requires %s on the host.\n' "$tool" >&2; return 1; }
   done
-  local name="sbx-${PWD##*/}-$id"
+  cwd=$(pwd -P) || return
+  local workspace git_dir common_dir
+  if [[ $(git rev-parse --is-inside-work-tree 2>/dev/null) != true ]] ||
+      ! workspace=$(git rev-parse --show-toplevel 2>/dev/null); then
+    echo 'misb up requires a Git checkout; this directory is not in one.' >&2
+    return 1
+  fi
+  if ! git_dir=$(git rev-parse --path-format=absolute --git-dir 2>/dev/null) ||
+      ! common_dir=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) ||
+      [[ $git_dir != "$common_dir" ]]; then
+    echo 'misb up requires the main Git checkout; linked worktrees are not supported in clone mode.' >&2
+    return 1
+  fi
+  slug=$(printf '%s' "${workspace##*/}" | LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C tr -cs 'a-z0-9' '-') || return
+  slug=${slug#-}
+  slug=${slug:0:20}
+  slug=${slug%-}
+  slug=${slug:-workspace}
+  hash=$(printf '%s' "$workspace" | shasum -a 256) || return
+  local inventory names attempt=0 random=0 label
+  inventory=$(sbx ls --json) || return
+  names=$(jq -er 'if type == "array" and all(.[]; (.name | type) == "string")
+    then map(.name) | join("\n") else error("Invalid sbx inventory") end' <<< "$inventory") || return
+  [[ -n $id ]] || random=1
+  while :; do
+    if (( random )); then
+      id=$(node -e 'process.stdout.write(require("node:crypto").randomBytes(3).toString("hex"))') || return
+      if [[ ! $id =~ ^[0-9a-f]{6}$ ]]; then echo 'Invalid generated sandbox ID.' >&2; return 1; fi
+    fi
+    name="sbx-$slug-${hash:0:12}-$id"
+    if ! grep -Fxq -- "$name" <<< "$names"; then break; fi
+    if (( ! random )); then
+      printf 'Sandbox %s already exists; choose a different ID.\n' "$name" >&2
+      return 1
+    fi
+    if (( ++attempt == 10 )); then echo 'Could not find an unused sandbox ID.' >&2; return 1; fi
+  done
+  label="$slug-$id"
+  printf 'Creating sandbox %s (%s).\n' "$label" "$name"
+
   local pi_path pi_dir="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
-  pi_path=$(type -P pi) || { echo 'sb up requires Pi installed on the host.' >&2; return 1; }
+  pi_path=$(type -P pi) || { echo 'misb up requires Pi installed on the host.' >&2; return 1; }
   if [[ $pi_path != /* || $pi_dir != /* ]]; then
-    echo 'sb up requires absolute host Pi executable and authentication paths.' >&2
+    echo 'misb up requires absolute host Pi executable and authentication paths.' >&2
     return 1
   fi
   local copilot_host copilot_command
@@ -74,221 +93,79 @@ function _sb_up() {
     echo 'Host Pi token has no supported Copilot API endpoint.' >&2
     return 1
   fi
+  local publisher="$_misb_root/misb/port-publisher.mjs"
+  node "$publisher" check-workspace "$workspace" || return
   printf -v copilot_command 'env HOME=%q PATH=%q PI_CODING_AGENT_DIR=%q %q auth print-bearer-token --provider github-copilot --min-expiry 5m' "$HOME" "$PATH" "$pi_dir" "$pi_path"
   sbx secret set github --sandbox "$name" --force \
     --command 'gh auth token' --refresh on-demand >/dev/null || return
   sbx secret set pi-copilot --sandbox "$name" --force \
     --command "$copilot_command" --refresh 1m >/dev/null || return
-  if [[ ${HERDR_ENV:-} == 1 && -n ${HERDR_WORKSPACE_ID:-} ]]; then
-    herdr workspace rename "$HERDR_WORKSPACE_ID" "$name" >/dev/null 2>&1 || true
+
+  # Create explicitly so the first operation cannot attach to an existing sandbox.
+  sbx create --clone --name "$name" "$kit" "$workspace" \
+    --kit-arg "copilot_host=$copilot_host" --env "PI_COPILOT_BASE_URL=https://$copilot_host" || return
+  sbx run --workdir "$cwd" --name "$name" -- -c : || return
+  sbx run -d --name "$name" || return
+
+  local sandbox_id machines registration
+  sandbox_id=$(_misb_inspect "$name" "$kit") || return
+  node "$publisher" ensure || return
+  _misb_enroll "$publisher" "$name" "$sandbox_id" || return
+
+  machines=$(herdr machine list --json) || return
+  registration=$(jq -r --arg target "$name.sbx" --arg label "$label" '
+    if any(.[]; .target == $target and .session == "default") then "existing"
+    elif any(.[]; .label == $label) then "qualified" else "short" end' <<< "$machines") || return
+  if [[ $registration == existing ]]; then
+    printf 'Sandbox %s is already registered with Herdr.\n' "$name"
+  else
+    if [[ $registration == qualified ]]; then label=$name; fi
+    herdr machine add "$name.sbx" --label "$label" --remote-session default
   fi
-  HERDR_AGENT=pi sbx run --clone --name "$name" "$HOME/Devs/dotfiles/sbx" . "${@:1:sbx_argc}" \
-    --kit-arg "copilot_host=$copilot_host" --env "PI_COPILOT_BASE_URL=https://$copilot_host" -- -c : || {
-    local status=$?
-    case "$status" in 130|143) return "$status" ;; esac
-    printf 'Sandbox initialization failed (exit %s); opening Bash for debugging.\n' "$status" >&2
-  }
-  shift "$sbx_argc"
-  if [[ ${1:-} == -- ]]; then shift; fi
-  HERDR_AGENT=pi _sb_shell "$id" "$@"
 }
 
-function _sb_shell() {
-  local id="${1:-${HERDR_WORKSPACE_ID:-}}"
-  if [[ -z $id ]]; then
-    echo 'Usage: sb shell [id] [bash arguments...] (id is required when HERDR_WORKSPACE_ID is unset)' >&2
-    return 1
-  fi
-  if (( $# > 0 )); then
-    shift
-  fi
-  sbx exec -it -w "$PWD" "sbx-${PWD##*/}-$id" bash "$@"
+function _misb_inspect() {
+  local info
+  info=$(sbx inspect "$1" --json) || return
+  jq -er --arg name "$1" --arg kit "$2" 'select(.name == $name and .kits == [$kit]) |
+    .id | select(type == "string" and test("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"))' <<< "$info"
 }
 
-function _sb_down() {
-  local id="${1:-${HERDR_WORKSPACE_ID:-}}"
-  if [[ -z $id ]]; then
-    echo 'Usage: sb down [id] [sbx arguments...] (id is required when HERDR_WORKSPACE_ID is unset)' >&2
-    return 1
-  fi
-  if (( $# > 0 )); then
-    shift
-  fi
-  sbx stop "sbx-${PWD##*/}-$id" "$@"
-}
+function _misb_enroll() (
+  set -o pipefail
+  node "$1" enroll "$2" "$3" | sbx exec -i "$2" sh -c '
+    set -eu
+    umask 077
+    dir=/home/agent/.local/state/misb
+    mkdir -p "$dir"
+    chmod 700 "$dir"
+    tmp=$(mktemp "$dir/.publisher.XXXXXXXX")
+    trap '\''rm -f -- "$tmp"'\'' EXIT
+    cat > "$tmp"
+    jq -es --arg id "$1" '\''length == 1 and (.[0] | .id == $id and
+      (.token | type == "string" and test("^[a-f0-9]{64}$")))'\'' "$tmp" >/dev/null 2>&1 || {
+      echo "Could not install port-publisher credentials." >&2
+      exit 1
+    }
+    mv -f -- "$tmp" "$dir/publisher.json"
+  ' sh "$3"
+)
 
-function _sb_status() {
-  local id="${1:-${HERDR_WORKSPACE_ID:-}}"
-  if [[ -z $id ]]; then
-    echo 'Usage: sb status [id] [sbx arguments...] (id is required when HERDR_WORKSPACE_ID is unset)' >&2
-    return 1
-  fi
-  if (( $# > 0 )); then
-    shift
-  fi
-  sbx inspect "sbx-${PWD##*/}-$id" "$@"
-}
-
-function _sb_select_sandbox() {
-  local id="${1:-}" tool sandboxes matches rows selection
-  if [[ -z $id && ${HERDR_ENV:-} == 1 ]]; then id="${HERDR_WORKSPACE_ID:-}"; fi
+function _misb_down() {
+  if (( $# != 0 )); then echo 'Usage: misb down' >&2; return 1; fi
+  local tool inventory names name
   for tool in sbx jq peco; do
-    command -v "$tool" >/dev/null 2>&1 || { echo "Sandbox selection requires $tool on the host." >&2; return 1; }
+    command -v "$tool" >/dev/null 2>&1 || { printf 'misb down requires %s on the host.\n' "$tool" >&2; return 1; }
   done
-  sandboxes=$(sbx ls --format json) || return
-  matches=$(jq -c --arg id "$id" '[.[] | select($id == "" or
-    (.name | startswith("sbx-") and endswith("-" + $id)))]' <<< "$sandboxes") || return
-  if [[ $matches == '[]' ]]; then
-    echo "No sandboxes found${id:+ for workspace $id}." >&2
+  inventory=$(sbx ls --json) || return
+  names=$(jq -r '.[] | select(.status == "running" and .name != "sbx-kit-builder") | .name |
+    select(type == "string" and test("^[a-zA-Z0-9][a-zA-Z0-9.-]{0,62}$"))' <<< "$inventory") || return
+  if [[ -z $names ]]; then echo 'No running sandboxes.' >&2; return 1; fi
+  name=$(peco --prompt 'Sandbox> ' --on-cancel error <<< "$names") || return 130
+  [[ -n $name ]] || return 130
+  if [[ $name == *$'\n'* ]] || ! grep -Fxq -- "$name" <<< "$names"; then
+    echo 'Select exactly one running sandbox.' >&2
     return 1
   fi
-  if [[ -n $id ]] && jq -e 'length == 1' <<< "$matches" >/dev/null; then
-    jq -c '.[0]' <<< "$matches"
-    return
-  fi
-  rows=$(jq -r '.[] | [.name, .status, ((.workspaces // []) | join(", "))] | @tsv' <<< "$matches") || return
-  selection=$(peco --prompt 'Sandbox> ' --on-cancel error <<< "$rows") || return 130
-  [[ -n $selection ]] || return 130
-  jq -ce --arg name "${selection%%$'\t'*}" 'first(.[] | select(.name == $name))' <<< "$matches"
-}
-
-function _sb_open() {
-  local usage='Usage: sb open [id]' id="${1:-}" opener=open sandbox rows selection
-  if (( $# > 1 )); then echo "$usage" >&2; return 1; fi
-  case "$id" in
-    -h|--help) echo "$usage"; return 0 ;;
-    -*) echo "$usage" >&2; return 1 ;;
-  esac
-  if [[ $OSTYPE != darwin* ]]; then opener=xdg-open; fi
-  command -v "$opener" >/dev/null 2>&1 || { echo "sb open requires $opener on the host." >&2; return 1; }
-
-  sandbox=$(_sb_select_sandbox "$id") || return
-  # shortcut: HTTP only; add scheme selection when HTTPS services are needed.
-  rows=$(jq -r '
-    .name as $name | .ports[]? |
-    select(.protocol == "tcp" or .protocol == "tcp4" or .protocol == "tcp6") |
-    select((.host_port | type) == "number" and .host_port >= 1 and .host_port <= 65535 and
-      (.host_port | floor) == .host_port) |
-    select(.host_ip | test("^[0-9.]+$|^[0-9a-fA-F:.]*:[0-9a-fA-F:.]+$")) |
-    (if .host_ip == "0.0.0.0" then "127.0.0.1"
-     elif .host_ip == "::" then "[::1]"
-     elif (.host_ip | contains(":")) then "[" + .host_ip + "]"
-     else .host_ip end) as $host |
-    [$name, "\(.sandbox_port)/\(.protocol)", "http://\($host):\(.host_port)"] | @tsv
-  ' <<< "$sandbox") || return
-  if [[ -z $rows ]]; then
-    echo 'No published TCP ports found.' >&2
-    return 1
-  fi
-  selection=$(peco --prompt 'Open> ' --on-cancel error <<< "$rows") || return 130
-  [[ -n $selection ]] || return 130
-  "$opener" "${selection##*$'\t'}"
-}
-
-function _sb_unmap() {
-  local usage='Usage: sb unmap [id]' id="${1:-}"
-  if (( $# > 1 )); then echo "$usage" >&2; return 1; fi
-  case "$id" in
-    -h|--help) echo "$usage"; return 0 ;;
-    -*) echo "$usage" >&2; return 1 ;;
-  esac
-  if [[ ! -t 0 || ! -t 2 ]]; then
-    echo 'sb unmap requires a terminal.' >&2; return 1
-  fi
-
-  local sandbox name mappings rows selection spec
-  sandbox=$(_sb_select_sandbox "$id") || return
-  name=$(jq -r '.name' <<< "$sandbox") || return
-  mappings=$(sbx port ls "$name" --format json) || return
-  rows=$(jq -r --arg name "$name" '
-    .[] | select(all(.host_port, .sandbox_port;
-      type == "number" and . >= 1 and . <= 65535 and floor == .)) |
-    select(.protocol | test("^(tcp|udp)(4|6)?$")) |
-    select(.host_ip | test("^[0-9.]+$|^[0-9a-fA-F:.]*:[0-9a-fA-F:.]+$")) |
-    (if (.host_ip | contains(":")) then "[" + .host_ip + "]" else .host_ip end) as $host |
-    [$name, "\($host):\(.host_port):\(.sandbox_port)/\(.protocol)"] | @tsv
-  ' <<< "$mappings") || return
-  if [[ -z $rows ]]; then
-    echo 'No published ports found.' >&2; return 1
-  fi
-  selection=$(peco --prompt 'Unmap> ' --on-cancel error <<< "$rows") || return 130
-  [[ -n $selection ]] || return 130
-  if [[ $selection == *$'\n'* ]] || ! grep -Fxq -- "$selection" <<< "$rows"; then
-    echo 'Select exactly one published port.' >&2; return 1
-  fi
-  spec=${selection##*$'\t'}
-  sbx --no-input port unpublish "$name" "$spec" >/dev/null || return
-  printf 'Unmapped: %s\n' "$spec"
-}
-
-function _sb_map() {
-  local usage='Usage: sb map [id]' id="${1:-}"
-  if (( $# > 1 )); then echo "$usage" >&2; return 1; fi
-  case "$id" in
-    -h|--help) echo "$usage"; return 0 ;;
-    -*) echo "$usage" >&2; return 1 ;;
-  esac
-  if [[ ! -t 0 || ! -t 2 ]]; then
-    echo 'sb map requires a terminal.' >&2; return 1
-  fi
-
-  local sandbox name selection
-  sandbox=$(_sb_select_sandbox "$id") || return
-  name=$(jq -r '.name' <<< "$sandbox") || return
-  if ! jq -e '.status == "running"' <<< "$sandbox" >/dev/null; then
-    echo "Sandbox $name is not running; start it before mapping ports." >&2; return 1
-  fi
-  printf 'Sandbox: %s\n' "$name" >&2
-
-  local mappings ports rows blocked existing port host_port=''
-  mappings=$(sbx port ls "$name" --format json) || return
-  # shortcut: sbx may start a sandbox stopped after this state check; avoid concurrent lifecycle commands.
-  ports=$(sbx exec -i "$name" node --input-type=module - < "$_sb_map_ports_script") || return
-  rows=$(jq -r --argjson mappings "$mappings" '
-    group_by(.port)[] | select(any(.[]; .loopback == false)) | .[0].port as $port |
-    [$port, (map(.process) | unique | join(",")), (map(.address) | unique | join(",")),
-     ([$mappings[] | select(.sandbox_port == $port and .host_ip == "127.0.0.1" and
-       (.protocol == "tcp4" or .protocol == "tcp")) | "\(.host_ip):\(.host_port)"] |
-      unique | if length == 0 then "unmapped" else join(",") end)] | @tsv' <<< "$ports") || return
-  blocked=$(jq -r 'group_by(.port)[] | select(all(.[]; .loopback)) |
-    "  \(.[0].port): \(map(.address) | unique | join(","))"' <<< "$ports") || return
-  if [[ -n $blocked ]]; then
-    printf 'Loopback-only listeners (not selectable; bind the service to 0.0.0.0):\n%s\n' "$blocked" >&2
-  fi
-  if [[ -z $rows ]]; then
-    echo 'No reachable IPv4 TCP listeners found.' >&2; return 1
-  fi
-  selection=$(peco --prompt 'Port> ' --on-cancel error <<< "$rows") || return 130
-  [[ -n $selection ]] || return 130
-  port=${selection%%$'\t'*}
-  if ! jq -e --argjson port "$port" 'any(.[]; .port == $port and .loopback == false)' <<< "$ports" >/dev/null; then
-    echo "Port $port has no reachable IPv4 TCP listener; bind the service to 0.0.0.0." >&2; return 1
-  fi
-  existing=$(jq -r --argjson port "$port" '
-    .[] | select(.sandbox_port == $port and .host_ip == "127.0.0.1" and
-      (.protocol == "tcp4" or .protocol == "tcp")) |
-    "Mapped: \(.host_ip):\(.host_port) -> sandbox:\(.sandbox_port)/\(.protocol)"' <<< "$mappings") || return
-  if [[ -n $existing ]]; then
-    printf '%s\n' "$existing"
-    return 0
-  fi
-  read -r -p 'Host port [Enter: auto]: ' host_port || return 130
-  if [[ -n $host_port ]]; then
-    if [[ ! $host_port =~ ^[0-9]{1,5}$ ]] || (( 10#$host_port < 1 || 10#$host_port > 65535 )); then
-      echo 'Host port must be between 1 and 65535.' >&2; return 1
-    fi
-    host_port=$((10#$host_port))
-  fi
-  sbx --no-input port publish "$name" "${host_port:+$host_port:}$port/tcp4" >/dev/null || return
-  mappings=$(sbx port ls "$name" --format json) || {
-    echo 'Port was published, but its host binding could not be read; check sbx port ls.' >&2; return 1;
-  }
-  existing=$(jq -r --argjson port "$port" --arg host "$host_port" '
-    .[] | select(.sandbox_port == $port and .host_ip == "127.0.0.1" and .protocol == "tcp4" and
-      ($host == "" or .host_port == ($host | tonumber))) |
-    "Mapped: \(.host_ip):\(.host_port) -> sandbox:\(.sandbox_port)/\(.protocol)"' <<< "$mappings") || return
-  if [[ -z $existing ]]; then
-    echo 'Port was published, but no matching IPv4 loopback binding was reported; check sbx port ls.' >&2; return 1
-  fi
-  printf '%s\n' "$existing"
+  sbx stop "$name"
 }

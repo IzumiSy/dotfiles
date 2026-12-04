@@ -57,11 +57,32 @@ build: |
       && nvm alias default lts/krypton \
       && nvm use default'
 
+  # Install at the path Herdr checks when adding a machine over SSH.
+  ARG TARGETARCH
+  RUN set -eu; \
+      version=0.9.5; \
+      case "$TARGETARCH" in \
+        arm64) arch=aarch64; sha256=17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c ;; \
+        amd64) arch=x86_64; sha256=14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d ;; \
+        *) echo "Unsupported Herdr architecture: $TARGETARCH" >&2; exit 1 ;; \
+      esac; \
+      bin=$(mktemp); \
+      curl -fsSL "https://github.com/herdrdev/herdr/releases/download/v${version}/herdr-linux-${arch}" -o "$bin"; \
+      printf '%s  %s\n' "$sha256" "$bin" | sha256sum -c -; \
+      install -Dm0755 "$bin" /home/agent/.local/bin/herdr; \
+      rm "$bin"; \
+      test "$(/home/agent/.local/bin/herdr --version)" = "herdr $version"
+  ENV PATH="/home/agent/.local/bin:$PATH"
+
+  # Sandbox-side port commands; the publisher itself stays on the host.
+  COPY scripts/port-listeners.mjs /usr/local/bin/port-listeners.mjs
+  COPY --chmod=0755 scripts/port-client.mjs /usr/local/bin/misb
+
   # Shell startup and host-proxied Copilot configuration.
-  COPY loopback-proxy.mjs /opt/loopback-proxy.mjs
-  COPY --chown=1000:1000 configure-copilot.mjs /tmp/configure-copilot.mjs
-  COPY --chown=1000:1000 entrypoint.sh /tmp/entrypoint.sh
-  COPY --chown=1000:1000 bashrc.sh /home/agent/.bashrc
+  COPY scripts/loopback-proxy.mjs /opt/loopback-proxy.mjs
+  COPY --chown=1000:1000 scripts/configure-copilot.mjs /tmp/configure-copilot.mjs
+  COPY --chown=1000:1000 scripts/entrypoint.sh /tmp/entrypoint.sh
+  COPY --chown=1000:1000 scripts/bashrc.sh /home/agent/.bashrc
   # sbx already supplies init; do not wrap its session command in Tini.
   ENTRYPOINT ["/bin/bash", "/tmp/entrypoint.sh"]
   CMD []
@@ -96,7 +117,7 @@ capabilities:
             header: Authorization
             format: "Bearer %s"
 
-  # Bridge localhost listeners; host publication remains explicit through sb map.
+  # Bridge localhost listeners; host publication remains explicit through misb map.
   - type: com.docker.sandbox/lifecycle@1
     config:
       startup:
@@ -121,6 +142,8 @@ capabilities:
           - api.github.com
           # Copilot API host resolved from the host Pi token, passed via --kit-arg, and used for credential injection.
           - '${{ kit.args.copilot_host }}'
+          # sbx normalizes host.docker.internal to localhost for host services.
+          - localhost:37641
           - nodejs.org
           - github.com
           - '**.github.com'

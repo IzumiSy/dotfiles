@@ -2,7 +2,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-script="$root/sbx/entrypoint.sh"
+script="$root/sbx/scripts/entrypoint.sh"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/sbx-dotfiles.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 export HOME="$tmp/home with spaces" BASH_ARGS="$tmp/bash-args"
@@ -69,7 +69,7 @@ for target in .pi/agent/settings.json .config/nvim; do
 done
 
 # Failed credential configuration must prevent shell entry.
-export COPILOT_CONFIG_SCRIPT="$root/sbx/configure-copilot.mjs"
+export COPILOT_CONFIG_SCRIPT="$root/sbx/scripts/configure-copilot.mjs"
 node() {
   [[ $# == 1 && $1 == "$COPILOT_CONFIG_SCRIPT" ]] || return 98
   return 29

@@ -19,10 +19,10 @@
 
 ## Sandbox
 
-`sb up [id]` opens a Docker Sandbox Bash shell with Pi installed; run `pi`
-inside it when needed. The kit in `sbx/spec.yaml` extends the standard Docker
-shell base with the shared dotfiles and development tools.
-See [sandbox commands and authentication](sbx/README.md).
+Run `misb up [id]` from a main Git checkout or one of its subdirectories to
+start a Docker Sandbox and register it as a Herdr Machine. Open a pane on that
+Machine to run `pi`, or use `misb map`, `misb unmap`, and `misb open` from inside
+the sandbox. See the [misb usage guide](misb/README.md).
 
 ## Tests
 
