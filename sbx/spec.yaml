@@ -69,7 +69,8 @@ build: |
       bin=$(mktemp); \
       curl -fsSL "https://github.com/herdrdev/herdr/releases/download/v${version}/herdr-linux-${arch}" -o "$bin"; \
       printf '%s  %s\n' "$sha256" "$bin" | sha256sum -c -; \
-      install -Dm0755 "$bin" /home/agent/.local/bin/herdr; \
+      mkdir -p /home/agent/.local/bin; \
+      install -m 0755 "$bin" /home/agent/.local/bin/herdr; \
       rm "$bin"; \
       test "$(/home/agent/.local/bin/herdr --version)" = "herdr $version"
   ENV PATH="/home/agent/.local/bin:$PATH"

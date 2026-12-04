@@ -105,7 +105,7 @@ function _misb_up() {
   sbx create --clone --name "$name" "$kit" "$workspace" \
     --kit-arg "copilot_host=$copilot_host" --env "PI_COPILOT_BASE_URL=https://$copilot_host" || return
   sbx run --workdir "$cwd" --name "$name" -- -c : || return
-  sbx run -d --name "$name" || return
+  sbx run -d --name "$name" >/dev/null || return
 
   local sandbox_id machines registration
   sandbox_id=$(_misb_inspect "$name" "$kit") || return

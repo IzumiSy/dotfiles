@@ -70,6 +70,7 @@ sbx() {
       name=$(< "$tmp/name")
       if [[ $2 == -d ]]; then
         [[ $# == 4 && $3 == --name && $4 == "$name" ]] || exit 98
+        printf '%s\n' "$uuid"
         return "${DETACH_STATUS:-0}"
       fi
       [[ $(printf '%s\n' "$@") == "$(printf '%s\n' run --workdir "$(pwd -P)" --name "$name" -- -c :)" ]] || exit 98
@@ -163,7 +164,7 @@ printf '%s\n' a7f3c2 a7f3c2 91cd04 12abef > "$tmp/ids"
 output=$(misb up)
 first=$(< "$tmp/name")
 [[ $first == "${name%-manual}-a7f3c2" && $(< "$tmp/label") == mixed-workspace-a7f3c2 ]]
-[[ $output == *"Creating sandbox mixed-workspace-a7f3c2 ($first)."* ]]
+[[ $output == *"Creating sandbox mixed-workspace-a7f3c2 ($first)."* && $output != *"$uuid"* ]]
 EXISTING_NAME="$first" misb up
 [[ $(< "$tmp/name") == "${name%-manual}-91cd04" ]]
 misb up
