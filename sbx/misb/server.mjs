@@ -4,6 +4,7 @@ import { closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSy
 import { createServer, get } from "node:http";
 import { homedir, platform } from "node:os";
 import { delimiter, isAbsolute, join, relative, sep } from "node:path";
+import { finished } from "node:stream/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -12,7 +13,7 @@ const host = "127.0.0.1";
 const listenPort = 37641;
 const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const idPattern = new RegExp(`^${uuid}$`);
-const route = new RegExp(`^/v1/(${uuid})/(list|map|unmap|open)$`);
+const route = new RegExp(`^/v1/(${uuid})/(list|map|unmap|open|exit)$`);
 const healthRoute = /^\/health\/([0-9a-f]{64})$/;
 const tokenPattern = /^[0-9a-f]{64}$/;
 const authorization = /^Bearer ([0-9a-f]{64})$/;
@@ -22,9 +23,14 @@ const isPort = (port) => Number.isInteger(port) && port > 0 && port <= 65535;
 const native = promisify(execFile);
 // Do not resolve host executables relative to the project that launched the publisher.
 const hostEnv = { ...process.env, PATH: (process.env.PATH ?? "").split(delimiter).filter(isAbsolute).join(delimiter) };
-const runSbx = async (args) => (await native("sbx", args, {
+const runHostTool = async (tool, args) => (await native(tool, args, {
   env: hostEnv, cwd: homedir(), timeout: 8000, killSignal: "SIGKILL", maxBuffer: 256 * 1024,
 })).stdout;
+const runSbx = (args) => runHostTool("sbx", args);
+async function runHerdr(args) {
+  try { return await runHostTool("herdr", args); }
+  catch { throw new Error(`herdr machine ${args[1]} failed`); }
+}
 const stateDir = () => join(isAbsolute(process.env.XDG_STATE_HOME ?? "")
   ? process.env.XDG_STATE_HOME : join(homedir(), ".local", "state"), "misb");
 const newToken = () => randomBytes(32).toString("hex");
@@ -111,6 +117,28 @@ async function checkSandbox(run, { id, name }) {
   }
 }
 
+export function parseMachineList(output) {
+  const machines = JSON.parse(output);
+  if (!Array.isArray(machines)) throw new Error("Invalid Herdr machine list.");
+  return machines;
+}
+
+export async function stopSandbox(name, { herdr, stop, verify = () => {} }) {
+  const profiles = parseMachineList(await herdr(["machine", "list", "--json"]))
+    .filter((machine) => machine?.target === `${name}.sbx`);
+  if (profiles.some(({ id }) => typeof id !== "string" || !/^[0-9a-f]{32}$/.test(id))) {
+    throw new Error("Invalid Herdr machine profile ID.");
+  }
+  for (const { id } of profiles) {
+    await verify();
+    await herdr(["machine", "remove", id]);
+  }
+  // shortcut: Herdr 0.9.5 polls the catalog each second; use a disconnect acknowledgement if one becomes available.
+  if (profiles.length) await delay(1250);
+  await verify();
+  await stop();
+}
+
 export async function enroll(name, id, { state = stateDir(), run = runSbx } = {}) {
   if (!validName(name) || typeof id !== "string" || !idPattern.test(id)) throw new Error("Expected a sandbox name and UUID");
   await checkSandbox(run, { id, name });
@@ -189,7 +217,7 @@ async function readArguments(req, op) {
     throw new HttpError(400, "Invalid JSON body");
   }
   if (!args || Array.isArray(args) || typeof args !== "object" ||
-      (op === "list" ? Object.keys(args).length !== 0 :
+      (op === "list" || op === "exit" ? Object.keys(args).length !== 0 :
         Object.keys(args).length !== 2 || !isPort(args.port) ||
         !(isPort(args.hostPort) || op === "map" && args.hostPort === null))) {
     throw new HttpError(400, "Invalid operation arguments");
@@ -202,7 +230,7 @@ function reply(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
-export function createPublisher({ state = stateDir(), run = runSbx, open = openBrowser } = {}) {
+export function createPublisher({ state = stateDir(), run = runSbx, herdr = runHerdr, open = openBrowser } = {}) {
   prepareState(state);
   const key = healthKey(state);
   const busy = new Set();
@@ -233,8 +261,22 @@ export function createPublisher({ state = stateDir(), run = runSbx, open = openB
         if (busy.has(record.id) || busy.size >= 8) throw new HttpError(429, "Port publisher busy; retry shortly");
         id = record.id;
         busy.add(id);
-        const args = await readArguments(req, match[2]);
-        reply(res, 200, await handleOperation(run, openOnce, record, match[2], args));
+        const operation = match[2];
+        const args = await readArguments(req, operation);
+        if (operation === "exit") {
+          const verify = () => checkSandbox(run, record);
+          await verify();
+          reply(res, 202, { accepted: true });
+          try {
+            await finished(res, { cleanup: true });
+            // Local sbx stop takes a name; recheck the UUID just before each mutation.
+            await stopSandbox(record.name, { herdr, verify, stop: () => sbx(run, ["--no-input", "stop", record.name]) });
+          } catch (error) {
+            console.error(`Could not stop sandbox ${record.name}: ${error.message}`);
+          }
+        } else {
+          reply(res, 200, await handleOperation(run, openOnce, record, operation, args));
+        }
       } catch (error) {
         req.resume();
         if (!res.destroyed) {

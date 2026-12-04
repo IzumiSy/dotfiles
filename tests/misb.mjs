@@ -104,7 +104,7 @@ test("host CLI keeps the legacy command set and does not expose server commands"
   const help = exec().stdout;
   assert.match(help, /misb up \[id\] \| down \| ls \[args\.\.\.\] \| prune \[args\.\.\.\]/);
   for (const command of ["help", "-h", "--help"]) assert.equal(exec(command).stdout, help);
-  for (const command of ["serve", "client", "map", "unmap", "open", "constructor", "__proto__"]) {
+  for (const command of ["serve", "client", "map", "unmap", "open", "exit", "constructor", "__proto__"]) {
     const result = exec(command);
     assert.equal(result.status, 1);
     assert.match(result.stderr, /Unknown host command/);
@@ -236,6 +236,7 @@ test("down removes profiles for the selected Sandbox before stopping it", async 
     { id: extra, target: "two.sbx", session: "other" },
   ];
   const done = f.invoke("down");
+  await new Promise(setImmediate);
   assert.deepEqual(f.keys(), ["sbx ls", "peco", "herdr list", "herdr remove", "herdr remove"]);
   await done;
   assert.deepEqual(f.calls.slice(3).map(({ args }) => args), [

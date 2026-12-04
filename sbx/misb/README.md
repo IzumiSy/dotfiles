@@ -54,7 +54,9 @@ herdr machine add <sandbox-name>.sbx --remote-session default
 
 `misb up` starts the shared host publisher as needed; `misb down` leaves it
 running. After a host restart, run `node sbx/misb/server.mjs ensure` from the
-checkout to start the publisher again without creating another Sandbox.
+checkout to start the publisher again without creating another Sandbox. If a
+publisher from before `misb exit` is still running, stop that publisher first
+and run the same command to start the updated one.
 Background publisher logs stay in
 `${XDG_STATE_HOME:-$HOME/.local/state}/misb/port-publisher.log`.
 
@@ -65,10 +67,15 @@ Background publisher logs stay in
 | `misb map` | Select a reachable TCP listener, then enter a host port or leave it blank to reuse a mapping or let Docker assign one. |
 | `misb unmap` | Select and remove an active loopback TCP mapping for this Sandbox. |
 | `misb open` | Select an active loopback TCP mapping and open its HTTP URL in the host browser. |
+| `misb exit` | Ask the host to unregister and stop this Sandbox, without deleting it. |
 
 Port commands only handle IPv4 loopback TCP mappings and HTTP URLs. If a
 localhost-only listener does not show up immediately, wait about a second for
 the Kit's relay or bind the service to `0.0.0.0` inside the Sandbox.
 
-Existing Sandbox enrollments and the RPC protocol are unchanged. See the
+`misb exit` stops all processes in this Sandbox. Save your work first; the
+command reports that the host accepted the request, not that stopping has
+completed. Check `misb ls` and the publisher log on the host if it stays
+running. Existing enrollments and port commands remain compatible, but the
+new command needs a new Kit build and the updated host publisher. See the
 [Kit README](../README.md) for the network and credential boundaries.

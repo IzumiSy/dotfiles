@@ -3,7 +3,6 @@ import { createHash, randomBytes } from "node:crypto";
 import { accessSync, constants, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, isAbsolute, join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import * as hostPublisher from "./server.mjs";
 
@@ -55,12 +54,6 @@ function runCommand(program, args, { capture, quiet, silent, input, env } = {}) 
     throw Object.assign(new Error(), { exitCode: result.status });
   }
   return result.stdout ?? "";
-}
-
-function listMachines(herdr, run) {
-  const machines = JSON.parse(run(herdr, ["machine", "list", "--json"], { capture: true }));
-  if (!Array.isArray(machines)) throw new Error("Invalid Herdr machine list.");
-  return machines;
 }
 
 async function up(args, { run, publisher, randomId }) {
@@ -140,7 +133,7 @@ async function up(args, { run, publisher, randomId }) {
   run(sbx, ["exec", "-i", name, "sh", "-c", saveCredential, "sh", info.id], { input: JSON.stringify(enrollment) });
 
   const target = `${name}.sbx`;
-  const machines = listMachines(herdr, run);
+  const machines = hostPublisher.parseMachineList(run(herdr, ["machine", "list", "--json"], { capture: true }));
   if (machines.some((machine) => machine?.target === target && machine.session === "default")) {
     console.log(`Sandbox ${name} is already registered with Herdr.`);
   } else {
@@ -169,14 +162,10 @@ async function down(args, run) {
   if (!selected) return 130;
   if (!names.includes(selected)) throw new Error("Select exactly one running sandbox.");
   const herdr = findTool("herdr");
-  const profiles = listMachines(herdr, run).filter((machine) => machine?.target === `${selected}.sbx`);
-  if (profiles.some(({ id }) => typeof id !== "string" || !/^[0-9a-f]{32}$/.test(id))) {
-    throw new Error("Invalid Herdr machine profile ID.");
-  }
-  for (const { id } of profiles) run(herdr, ["machine", "remove", id]);
-  // shortcut: Herdr 0.9.5 polls the catalog each second; use a disconnect acknowledgement if one becomes available.
-  if (profiles.length) await delay(1250);
-  run(sbx, ["stop", selected]);
+  await hostPublisher.stopSandbox(selected, {
+    herdr: (args) => run(herdr, args, { capture: args[1] === "list" }),
+    stop: () => run(sbx, ["stop", selected]),
+  });
 }
 
 export function hostCommands({ run = runCommand, publisher = hostPublisher,

@@ -4,7 +4,7 @@ import { copyFileSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { createRpc, portCommands } from "../sbx/misb/client.mjs";
+import { createRpc, sandboxCommands } from "../sbx/misb/client.mjs";
 
 const id = "7cdfd055-a46a-4872-9e7c-03390d414986";
 const token = "ab".repeat(32);
@@ -73,7 +73,7 @@ test("map groups reachable listeners and accepts blank and explicit numeric host
   for (const [input, hostPort] of [["", null], ["09090", 9090]]) {
     const calls = [];
     const messages = [];
-    const status = await portCommands.map({
+    const status = await sandboxCommands.map({
       listeners: async () => [loopback, reachable, { ...reachable, process: "worker" }, reachable],
       choose: (prompt, rows) => {
         assert.equal(prompt, "Port> ");
@@ -93,18 +93,18 @@ test("map groups reachable listeners and accepts blank and explicit numeric host
 test("map never calls RPC for unavailable, forged, cancelled or malformed selections", async () => {
   const never = () => assert.fail("unexpected action");
   const opts = { listeners: () => [reachable], choose: (_prompt, rows) => rows[0], rpc: never };
-  await assert.rejects(portCommands.map({ ...opts, listeners: () => [loopback], choose: never }), /No reachable/);
-  await assert.rejects(portCommands.map({ ...opts, choose: () => "9000\tprivate", readHostPort: never }), /listed port/);
-  assert.equal(await portCommands.map({ ...opts, choose: () => null, readHostPort: never }), 130);
-  assert.equal(await portCommands.map({ ...opts, readHostPort: () => null }), 130);
+  await assert.rejects(sandboxCommands.map({ ...opts, listeners: () => [loopback], choose: never }), /No reachable/);
+  await assert.rejects(sandboxCommands.map({ ...opts, choose: () => "9000\tprivate", readHostPort: never }), /listed port/);
+  assert.equal(await sandboxCommands.map({ ...opts, choose: () => null, readHostPort: never }), 130);
+  assert.equal(await sandboxCommands.map({ ...opts, readHostPort: () => null }), 130);
   for (const input of ["0", "65536", "-1", "1e3", "1/udp"]) {
-    await assert.rejects(portCommands.map({ ...opts, readHostPort: () => input }), /integer from 1 to 65535/);
+    await assert.rejects(sandboxCommands.map({ ...opts, readHostPort: () => input }), /integer from 1 to 65535/);
   }
 });
 
 test("open and unmap pass exactly the selected mapping; cancellation and stale selection do not mutate", async () => {
   for (const [command, prompt, verb] of [["open", "Open> ", "Opened"], ["unmap", "Unmap> ", "Unmapped"]]) {
-    const handler = portCommands[command];
+    const handler = sandboxCommands[command];
     const calls = [];
     const messages = [];
     const second = { port: 3000, hostPort: 50001 };
@@ -127,6 +127,21 @@ test("open and unmap pass exactly the selected mapping; cancellation and stale s
   }
 });
 
+test("exit sends only a request for its own sandbox and reports acceptance, not completion", async () => {
+  const messages = [];
+  const rpc = mockedRpc((binary, args) => {
+    assert.equal(binary, "curl");
+    assert.equal(args.at(-1), `http://host.docker.internal:37641/v1/${id}/exit`);
+    assert.equal(args[args.indexOf("--data-binary") + 1], "{}");
+    return response({ accepted: true }, 202);
+  });
+  assert.equal(await sandboxCommands.exit({ rpc, print: (message) => messages.push(message) }), 0);
+  assert.deepEqual(messages, ["Sandbox stop requested."]);
+  assert.throws(() => mockedRpc(() => response({ accepted: false }, 202))("exit"), /Invalid response/);
+  assert.throws(() => mockedRpc(() => response({ accepted: true }))("exit"), /request failed/);
+  assert.throws(() => mockedRpc(() => response({}, 404))("exit"), /restart it on the host/);
+});
+
 test("installed CLI resolves the sandbox client without packaging host commands", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "misb-client-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -136,9 +151,9 @@ test("installed CLI resolves the sandbox client without packaging host commands"
   const bin = join(dir, "misb");
   symlinkSync("cli.mjs", bin);
   const exec = (...args) => spawnSync(process.execPath, [bin, ...args], { encoding: "utf8" });
-  assert.equal(exec("--help").stdout.trim(), "Usage in a sandbox: misb map | unmap | open");
+  assert.equal(exec("--help").stdout.trim(), "Usage in a sandbox: misb map | unmap | open | exit");
   for (const command of ["serve", "up", "client", "toString"]) assert.equal(exec(command).status, 1);
-  for (const command of ["map", "unmap", "open"]) {
+  for (const command of ["map", "unmap", "open", "exit"]) {
     const result = exec(command);
     assert.equal(result.status, 1);
     assert.match(result.stderr, /require an interactive terminal/);

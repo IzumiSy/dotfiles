@@ -20,7 +20,7 @@ export function createRpc({ read = () => readFileSync(credentialsPath, "utf8"), 
         typeof credential.token !== "string" || !tokenPattern.test(credential.token)) {
       throw new Error("Missing or invalid port-publisher credentials; run misb up on the host.");
     }
-    if (operation !== "list" && (typeof operation !== "string" || !Object.hasOwn(portCommands, operation))) {
+    if (operation !== "list" && (typeof operation !== "string" || !Object.hasOwn(sandboxCommands, operation))) {
       throw new Error("Unknown port-publisher operation.");
     }
     // Let curl use Docker's proxy environment, but never read user curl config or put the token in argv.
@@ -36,18 +36,20 @@ export function createRpc({ read = () => readFileSync(credentialsPath, "utf8"), 
     }
     const boundary = response.stdout.lastIndexOf("\n");
     const status = response.stdout.slice(boundary + 1);
-    if (status !== "200") {
+    if (status !== (operation === "exit" ? "202" : "200")) {
       throw new Error(({ 401: "Port-publisher authentication failed; run misb up on the host.",
         403: "Port-publisher access denied; check sandbox network policy.",
-        404: "The port mapping is no longer active.",
+        404: operation === "exit" ? "The host publisher does not support misb exit; restart it on the host."
+          : "The port mapping is no longer active.",
         409: "This sandbox is no longer enrolled; run misb up on the host.",
         429: "Port publisher busy; try again shortly.",
       })[status] ?? "Host port-publisher request failed.");
     }
     let body;
     try { body = JSON.parse(response.stdout.slice(0, boundary)); } catch { /* never echo proxy output */ }
-    const valid = operation === "list" ? Array.isArray(body) && body.every(isMapping) :
-      isMapping(body) && body.port === args.port && (args.hostPort === null || body.hostPort === args.hostPort);
+    const valid = operation === "exit" ? body?.accepted === true && Object.keys(body).length === 1 :
+      operation === "list" ? Array.isArray(body) && body.every(isMapping) :
+        isMapping(body) && body.port === args.port && (args.hostPort === null || body.hostPort === args.hostPort);
     if (!valid) throw new Error("Invalid response from the host port-publisher; check sandbox network policy and host service.");
     return body;
   };
@@ -112,16 +114,21 @@ async function useMapping(operation, prompt, verb, { rpc, choose, print }) {
   return 0;
 }
 
-export const portCommands = Object.freeze({
+export const sandboxCommands = Object.freeze({
   map: mapPort,
   unmap: (io) => useMapping("unmap", "Unmap> ", "Unmapped", io),
   open: (io) => useMapping("open", "Open> ", "Opened", io),
+  exit: async ({ rpc, print }) => {
+    await rpc("exit");
+    print("Sandbox stop requested.");
+    return 0;
+  },
 });
 
 export function clientCommands(usage) {
-  return Object.fromEntries(Object.entries(portCommands).map(([name, handler]) => [name, (args) => {
+  return Object.fromEntries(Object.entries(sandboxCommands).map(([name, handler]) => [name, (args) => {
     if (args.length) throw new Error(usage);
-    if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error("misb port commands require an interactive terminal.");
+    if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error("misb sandbox commands require an interactive terminal.");
     return handler({ rpc: createRpc(), listeners: scan, choose: pick, readHostPort: askHostPort, print: console.log });
   }]));
 }

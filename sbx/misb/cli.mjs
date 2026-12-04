@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 // The Kit does not install the host controller or publisher.
 const hasHostCommands = existsSync(new URL("host.mjs", import.meta.url));
 const hostUsage = "Usage on the host: misb up [id] | down | ls [args...] | prune [args...]";
-const clientUsage = "Usage in a sandbox: misb map | unmap | open";
+const clientUsage = "Usage in a sandbox: misb map | unmap | open | exit";
 const [command = "help", ...args] = process.argv.slice(2);
 
 function help(args) {

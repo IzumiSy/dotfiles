@@ -29,10 +29,18 @@ async function fixture(t) {
   const ports = { [alpha.name]: [], [beta.name]: [] };
   const calls = [];
   const opens = [];
+  const machineCalls = [];
+  const machines = [];
   const controls = {};
   const run = async (args) => {
     calls.push(args);
     if (args[0] === "inspect") return JSON.stringify(sandboxes[args[1]]);
+    if (args[0] === "--no-input" && args[1] === "stop") {
+      assert.equal(args.length, 3);
+      sandboxes[args[2]].state = "stopped";
+      controls.onStop?.(args[2]);
+      return "";
+    }
     if (args[0] === "port" && args[1] === "ls") {
       await controls.beforeList?.(args[2]);
       return JSON.stringify(ports[args[2]]);
@@ -50,8 +58,20 @@ async function fixture(t) {
   };
   const credentials = await enroll(alpha.name, alpha.id, { state, run });
   const second = await enroll(beta.name, beta.id, { state, run });
-  const http = await listen(t, createPublisher({ state, run, open: async (url) => opens.push(url) }));
-  return { state, http, run, calls, opens, ports, credentials, second, sandboxes, controls };
+  const herdr = async (args) => {
+    machineCalls.push(args);
+    if (args[1] === "list") {
+      await controls.beforeHerdrList?.();
+      return JSON.stringify(machines);
+    }
+    assert.deepEqual(args.slice(0, 2), ["machine", "remove"]);
+    const index = machines.findIndex(({ id }) => id === args[2]);
+    assert.notEqual(index, -1);
+    machines.splice(index, 1);
+    return "";
+  };
+  const http = await listen(t, createPublisher({ state, run, herdr, open: async (url) => opens.push(url) }));
+  return { state, http, run, calls, opens, ports, credentials, second, sandboxes, controls, machineCalls, machines };
 }
 
 async function rpc({ http, credentials }, op, data = {}, overrides = {}) {
@@ -107,6 +127,9 @@ test("RPC rejects absent/wrong/cross-sandbox credentials and hostile request arg
     assert.equal((await rpc(f, "list", {}, { token }))[0], 401);
   }
   assert.equal((await rpc(f, "list", {}, { path: `/v1/${beta.id}/list` }))[0], 401);
+  assert.equal((await rpc(f, "exit", {}, { path: `/v1/${beta.id}/exit` }))[0], 401);
+  assert.equal((await rpc(f, "exit", { name: beta.name }))[0], 400);
+  assert.deepEqual(f.machineCalls, []);
   assert.equal((await rpc(f, "list", {}, { path: "/v1/../list" }))[0], 404);
   assert.equal((await rpc(f, "map", {}, { method: "GET" }))[0], 404);
   assert.equal((await rpc(f, "list", {}, { type: "text/plain" }))[0], 415);
@@ -160,8 +183,11 @@ test("an enrollment cannot act on a stopped or replacement sandbox with the same
   const f = await fixture(t);
   f.sandboxes[alpha.name].state = "stopped";
   assert.equal((await rpc(f, "map", { port: 3000, hostPort: null }))[0], 409);
+  assert.equal((await rpc(f, "exit"))[0], 409);
   f.sandboxes[alpha.name] = { ...alpha, id: beta.id };
   assert.equal((await rpc(f, "list"))[0], 409);
+  assert.equal((await rpc(f, "exit"))[0], 409);
+  assert.deepEqual(f.machineCalls, []);
   assert.ok(!f.calls.some(([command]) => command !== "inspect"));
 
   f.sandboxes[alpha.name] = { ...alpha };
@@ -187,6 +213,39 @@ test("a sandbox cannot overlap its own RPCs but does not block a different sandb
     resume();
   }
   assert.deepEqual(await pending, [200, []]);
+  assert.deepEqual(mutations(f.calls), []);
+});
+
+test("exit acknowledges first, then unregisters and stops only the enrolled sandbox", { timeout: 5000 }, async (t) => {
+  const f = await fixture(t);
+  const own = { id: "1".repeat(32), target: `${alpha.name}.sbx` };
+  const other = { id: "2".repeat(32), target: `${beta.name}.sbx` };
+  f.machines.push(own, other);
+  let resume;
+  f.controls.beforeHerdrList = () => new Promise((resolve) => { resume = resolve; });
+  const stopped = new Promise((resolve) => { f.controls.onStop = resolve; });
+  try {
+    assert.deepEqual(await rpc(f, "exit"), [202, { accepted: true }]);
+    assert.equal(f.sandboxes[alpha.name].state, "running");
+    assert.equal((await rpc(f, "exit"))[0], 429);
+  } finally {
+    resume?.();
+  }
+  assert.equal(await stopped, alpha.name);
+  assert.deepEqual(f.machineCalls, [["machine", "list", "--json"], ["machine", "remove", own.id]]);
+  assert.deepEqual(f.machines, [other]);
+  assert.deepEqual(mutations(f.calls), [["--no-input", "stop", alpha.name]]);
+  assert.equal(f.sandboxes[beta.name].state, "running");
+});
+
+test("exit rechecks the UUID after accepting the request and before removing a profile", { timeout: 3000 }, async (t) => {
+  const f = await fixture(t);
+  f.machines.push({ id: "1".repeat(32), target: `${alpha.name}.sbx` });
+  f.controls.beforeHerdrList = () => { f.sandboxes[alpha.name].id = beta.id; };
+  const failed = new Promise((resolve) => t.mock.method(console, "error", resolve));
+  assert.deepEqual(await rpc(f, "exit"), [202, { accepted: true }]);
+  assert.match(await failed, /replaced/);
+  assert.deepEqual(f.machineCalls, [["machine", "list", "--json"]]);
   assert.deepEqual(mutations(f.calls), []);
 });
 

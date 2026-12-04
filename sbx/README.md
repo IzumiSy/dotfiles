@@ -34,11 +34,11 @@ Direct Kit launches require `--kit-arg copilot_host=...`. Without
 `PI_COPILOT_BASE_URL`, they skip Pi's proxy initialization; without enrollment
 via `misb up`, the port commands do not have publisher credentials.
 
-## Port forwarding
+## Client requests to the host
 
 ```mermaid
 flowchart LR
-  G["Sandbox: misb map / unmap / open"] -->|"HTTP RPC via host.docker.internal:37641"| H["Host: misb publisher on 127.0.0.1"]
+  G["Sandbox: misb map / unmap / open / exit"] -->|"HTTP RPC via host.docker.internal:37641"| H["Host: misb publisher on 127.0.0.1"]
   H -->|"Only the enrolled sandbox"| S["sbx port"]
   H -->|"Only the selected loopback HTTP URL"| B["Host browser"]
 ```
@@ -53,11 +53,13 @@ in `~/loopback-proxy.log` inside the sandbox.
 The Kit installs only the [`misb` entry point](misb/cli.mjs) and its
 [client modules](misb/client.mjs). It allows RPC to `localhost:37641`, which
 `sbx` reaches from the sandbox via `host.docker.internal`. The
-[host server](misb/server.mjs) checks each sandbox's bearer token
-against its immutable ID. Requests can act only on that sandbox's IPv4
-loopback TCP mappings; they cannot supply arbitrary host addresses or URLs.
-An enrolled sandbox can request host browser windows, so only open apps you
-trust.
+[host server](misb/server.mjs) checks each sandbox's bearer token against its
+immutable ID. Port requests can act only on that sandbox's IPv4 loopback TCP
+mappings; they cannot supply arbitrary host addresses or URLs. `misb exit`
+can only request that the host unregister and stop the enrolled sandbox.
+Processes that can read the sandbox's publisher token can request that stop.
+An enrolled sandbox can also request host browser windows, so only open apps
+you trust.
 
 Host state stays outside the sandbox workspace, and `misb up` refuses a
 workspace that would expose it. If a sandbox is removed and later recreated
