@@ -11,7 +11,8 @@ git-delta, tig, peco, fd, Starship, and Cymbal.
 
 [`entrypoint.sh`](scripts/entrypoint.sh) clones or updates `~/dotfiles` and links
 the shared configuration without replacing conflicting local files. `misb up`
-runs the entrypoint to initialize the sandbox before starting it detached.
+runs the entrypoint via `sbx exec` without allocating a TTY, then starts the
+sandbox detached only after initialization succeeds.
 Changes to the image, packaged scripts, or network policy require a **new**
 sandbox; restarting an existing one does not apply them.
 

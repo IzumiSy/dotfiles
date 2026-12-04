@@ -56,8 +56,9 @@ printf '%s\\n' "$PI_CODING_AGENT_DIR" '${piToken}'
     const tool = basename(program);
     const [command, sub] = args;
     const key = tool === "git" ? `git ${args.at(-1)}` :
-      tool === "sbx" && command === "run" ? (sub === "-d" ? "sbx detach" : "sbx init") :
-        tool === "sbx" && command === "secret" ? `sbx secret ${args[2]}` :
+      tool === "sbx" && command === "exec" && sub === "--no-progress" ? "sbx init" :
+        tool === "sbx" && command === "run" && sub === "-d" ? "sbx detach" :
+          tool === "sbx" && command === "secret" ? `sbx secret ${args[2]}` :
           tool === "herdr" ? `herdr ${sub}` : tool === "sbx" ? `sbx ${command}` : tool;
     record(key, args, options);
     switch (key) {
@@ -118,7 +119,7 @@ async function status(promise) {
   catch (error) { return error.exitCode ?? 1; }
 }
 
-test("up clones a checkout, initializes it without the host cwd, and only then enrolls and registers", async (t) => {
+test("up initializes the clone without attaching a terminal, then detaches, enrolls, and registers", async (t) => {
   const f = fixture(t);
   await f.invoke("up", "manual");
   const name = sandboxName(f.workspace, "manual");
@@ -129,7 +130,9 @@ test("up clones a checkout, initializes it without the host cwd, and only then e
   assert.deepEqual(f.call("publisher check").args, [f.workspace]);
   assert.deepEqual(f.call("sbx create").args, ["create", "--clone", "--name", name, kit, f.workspace,
     "--kit-arg", `copilot_host=${endpoint}`, "--env", `PI_COPILOT_BASE_URL=https://${endpoint}`]);
-  assert.deepEqual(f.call("sbx init").args, ["run", "--name", name, "--", "-c", ":"]);
+  assert.deepEqual(f.call("sbx init").args,
+    ["exec", "--no-progress", "--user", "agent", name, "/bin/bash", "/tmp/entrypoint.sh", "-c", ":"]);
+  assert.deepEqual(f.call("sbx init").options, { capture: true });
   assert.deepEqual(f.call("sbx detach").args, ["run", "-d", "--name", name]);
   assert.equal(f.call("sbx detach").options.quiet, true);
   assert.deepEqual(f.call("publisher enroll").args, [name, uuid]);

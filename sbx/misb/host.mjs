@@ -126,7 +126,8 @@ async function up(args, { run, publisher, randomId }) {
 
   run(sbx, ["create", "--clone", "--name", name, kit, workspace,
     "--kit-arg", `copilot_host=${copilotHost}`, "--env", `PI_COPILOT_BASE_URL=https://${copilotHost}`]);
-  run(sbx, ["run", "--name", name, "--", "-c", ":"]);
+  run(sbx, ["exec", "--no-progress", "--user", "agent", name, "/bin/bash", "/tmp/entrypoint.sh", "-c", ":"],
+    { capture: true });
   run(sbx, ["run", "-d", "--name", name], { quiet: true });
 
   const info = JSON.parse(run(sbx, ["inspect", name, "--json"], { capture: true }));
