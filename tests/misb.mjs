@@ -79,7 +79,7 @@ printf '%s\\n' "$PI_CODING_AGENT_DIR" '${piToken}'
         if (settings.cancel) throw exited(1);
         return `${settings.choice}\n`;
       case "sbx secret github": case "sbx secret pi-copilot": case "sbx init": case "sbx detach":
-      case "sbx exec": case "sbx stop": case "sbx prune": case "herdr add": return "";
+      case "sbx exec": case "sbx stop": case "sbx prune": case "herdr add": case "herdr remove": return "";
       default: assert.fail(`Unexpected command: ${tool} ${args.join(" ")}`);
     }
   }
@@ -222,7 +222,39 @@ test("a failed initialization or enrollment does not register with Herdr", async
   assert.equal(f.keys().at(-1), "sbx inspect");
 });
 
-test("down stops only one listed running sandbox; ls and prune forward arguments unchanged", async (t) => {
+test("down removes profiles for the selected Sandbox before stopping it", async (t) => {
+  const f = fixture(t);
+  f.settings.inventory = [{ name: "two", status: "running" }];
+  const primary = "1".repeat(32);
+  const extra = "2".repeat(32);
+  f.settings.machineList = [
+    { id: "0".repeat(32), target: "one.sbx", label: "two" },
+    { id: primary, target: "two.sbx", session: "default" },
+    { id: extra, target: "two.sbx", session: "other" },
+  ];
+  const done = f.invoke("down");
+  assert.deepEqual(f.keys(), ["sbx ls", "peco", "herdr list", "herdr remove", "herdr remove"]);
+  await done;
+  assert.deepEqual(f.calls.slice(3).map(({ args }) => args), [
+    ["machine", "remove", primary], ["machine", "remove", extra], ["stop", "two"],
+  ]);
+});
+
+test("down does not stop if Herdr removal fails or the matching profile ID is invalid", async (t) => {
+  const f = fixture(t);
+  f.settings.inventory = [{ name: "two", status: "running" }];
+  f.settings.machineList = [{ id: "--help", target: "two.sbx" }];
+  await assert.rejects(() => f.invoke("down"), /Invalid Herdr machine profile ID/);
+  assert.deepEqual(f.keys(), ["sbx ls", "peco", "herdr list"]);
+
+  f.calls.length = 0;
+  f.settings.machineList[0].id = "1".repeat(32);
+  f.settings.fail = "herdr remove";
+  assert.equal(await status(f.invoke("down")), 29);
+  assert.deepEqual(f.keys(), ["sbx ls", "peco", "herdr list", "herdr remove"]);
+});
+
+test("down stops one listed sandbox even without a profile; ls and prune forward arguments unchanged", async (t) => {
   const f = fixture(t);
   f.settings.inventory = [{ name: "stopped", status: "stopped" }, ...["sbx-kit-builder", "one", "two", "--all"].map(
     (name) => ({ name, status: "running" }))];
@@ -235,7 +267,7 @@ test("down stops only one listed running sandbox; ls and prune forward arguments
     f.calls.length = 0;
     f.settings.choice = choice;
     assert.equal(await status(f.invoke("down")), choice ? 1 : 130);
-    assert.equal(f.call("sbx stop"), undefined);
+    assert.deepEqual(f.keys(), ["sbx ls", "peco"]);
   }
   f.settings.cancel = true;
   assert.equal(await status(f.invoke("down")), 130);

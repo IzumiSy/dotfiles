@@ -30,7 +30,7 @@ GitHub and Copilot credentials for their specified domains.
 | Command | Purpose |
 | --- | --- |
 | `misb up [id]` | Create and initialize a private Sandbox clone, start it detached, and register it in Herdr. |
-| `misb down` | Select a running Sandbox with `peco` and stop it. The internal Kit builder is excluded. |
+| `misb down` | Select a running Sandbox with `peco`, remove its Herdr Machine registrations, and stop it without deleting the Sandbox. The internal Kit builder is excluded. |
 | `misb ls [args...]` | Pass arguments directly to `sbx ls`. |
 | `misb prune [args...]` | Pass arguments directly to `sbx prune`; saved Herdr Machine profiles are not removed. |
 
@@ -42,10 +42,15 @@ the same ID in this checkout, even a stopped one, is an error. The full name
 printed at startup is `sbx-<repository>-<path hash>-<id>`; Herdr normally shows
 `<repository>-<id>`.
 
-Open a Herdr workspace on that Machine and run `pi` in a pane. To resume a
-stopped Sandbox, use `sbx run -d --name <sandbox-name>` and its existing Herdr
-profile. To forget a profile, use `herdr machine list` and
-`herdr machine remove <profile-id>`.
+Open a Herdr workspace on that Machine and run `pi` in a pane. `misb down`
+removes profiles targeting `<sandbox-name>.sbx` before stopping, so Herdr does
+not wake the Sandbox by reconnecting. To resume the same Sandbox and register
+it again:
+
+```bash
+sbx run -d --name <sandbox-name>
+herdr machine add <sandbox-name>.sbx --remote-session default
+```
 
 `misb up` starts the shared host publisher as needed; `misb down` leaves it
 running. After a host restart, run `node sbx/misb/server.mjs ensure` from the
