@@ -32,7 +32,7 @@ export function createRpc({ read = () => readFileSync(credentialsPath, "utf8"), 
       timeout: 46000, killSignal: "SIGKILL", maxBuffer: 64 * 1024,
     });
     if (response.status !== 0 || response.error) {
-      throw new Error("Cannot reach the host port-publisher; run misb up on the host and check sandbox network policy.");
+      throw new Error("Cannot reach the host port-publisher; run misb service start on the host and check sandbox network policy.");
     }
     const boundary = response.stdout.lastIndexOf("\n");
     const status = response.stdout.slice(boundary + 1);

@@ -168,6 +168,25 @@ async function down(args, run) {
   });
 }
 
+async function service(args, publisher) {
+  const [command] = args;
+  const commands = {
+    async start() {
+      await publisher.ensure();
+      console.log("misb service is running.");
+    },
+    async status() {
+      const { state, pid } = await publisher.serviceStatus();
+      console.log({ ready: pid === undefined ? "misb service is running." : `misb service is running (PID ${pid}).`,
+        missing: "misb service is not running.",
+        other: "The misb service port is occupied by a different or unresponsive service." }[state]);
+      return state === "ready" ? 0 : 1;
+    },
+  };
+  if (args.length !== 1 || !Object.hasOwn(commands, command)) throw new Error("Usage: misb service start | status");
+  return commands[command]();
+}
+
 export function hostCommands({ run = runCommand, publisher = hostPublisher,
   randomId = () => randomBytes(3).toString("hex") } = {}) {
   const passthrough = (command) => (args) => { run(findTool("sbx"), [command, ...args]); };
@@ -176,5 +195,6 @@ export function hostCommands({ run = runCommand, publisher = hostPublisher,
     down: (args) => down(args, run),
     ls: passthrough("ls"),
     prune: passthrough("prune"),
+    service: (args) => service(args, publisher),
   };
 }

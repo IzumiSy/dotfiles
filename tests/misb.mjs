@@ -87,6 +87,7 @@ printf '%s\\n' "$PI_CODING_AGENT_DIR" '${piToken}'
   const publisher = {
     checkWorkspace(path) { record("publisher check", [path]); },
     async ensure() { record("publisher ensure"); },
+    async serviceStatus() { record("publisher status"); return settings.serviceState; },
     async enroll(...args) { record("publisher enroll", args); return credential; },
   };
   const commands = hostCommands({ run, publisher, randomId: () => settings.ids.shift() });
@@ -102,13 +103,40 @@ test("host CLI keeps the legacy command set and does not expose server commands"
   const cli = fileURLToPath(new URL("../sbx/misb/cli.mjs", import.meta.url));
   const exec = (...args) => spawnSync(process.execPath, [cli, ...args], { encoding: "utf8" });
   const help = exec().stdout;
-  assert.match(help, /misb up \[id\] \| down \| ls \[args\.\.\.\] \| prune \[args\.\.\.\]/);
+  assert.match(help, /misb up \[id\] \| down \| ls \[args\.\.\.\] \| prune \[args\.\.\.\] \| service start\/status/);
   for (const command of ["help", "-h", "--help"]) assert.equal(exec(command).stdout, help);
   for (const command of ["serve", "client", "map", "unmap", "open", "exit", "constructor", "__proto__"]) {
     const result = exec(command);
     assert.equal(result.status, 1);
     assert.match(result.stderr, /Unknown host command/);
   }
+});
+
+test("service start and status only operate on the host service", async (t) => {
+  const f = fixture(t);
+  const messages = [];
+  t.mock.method(console, "log", (message) => messages.push(message));
+  await f.invoke("service", "start");
+  assert.deepEqual(f.keys(), ["publisher ensure"]);
+  assert.match(messages.pop(), /is running/);
+
+  for (const [result, code, message] of [
+    [{ state: "ready", pid: 1234 }, 0, /^misb service is running \(PID 1234\)\.$/],
+    [{ state: "ready" }, 0, /^misb service is running\.$/],
+    [{ state: "missing" }, 1, /is not running/],
+    [{ state: "other" }, 1, /occupied/],
+  ]) {
+    f.calls.length = 0;
+    f.settings.serviceState = result;
+    assert.equal(await f.invoke("service", "status"), code);
+    assert.deepEqual(f.keys(), ["publisher status"]);
+    assert.match(messages.pop(), message);
+  }
+  f.calls.length = 0;
+  for (const args of [[], ["restart"], ["constructor"], ["status", "extra"]]) {
+    await assert.rejects(() => f.invoke("service", ...args), /Usage: misb service start \| status/);
+  }
+  assert.deepEqual(f.calls, []);
 });
 
 const sandboxName = (workspace, id) =>

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { once } from "node:events";
 import { chmod, lstat, mkdir, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { checkWorkspace, createPublisher, enroll, probe } from "../sbx/misb/server.mjs";
+import { checkWorkspace, createPublisher, enroll, probe, serviceStatus } from "../sbx/misb/server.mjs";
 
 const alpha = { id: "00000000-0000-4000-8000-000000000001", name: "sbx-alpha", state: "running" };
 const beta = { id: "00000000-0000-4000-8000-000000000002", name: "sbx-beta", state: "running" };
@@ -252,13 +253,42 @@ test("exit rechecks the UUID after accepting the request and before removing a p
 test("health checks distinguish this publisher from an unrelated localhost listener", async (t) => {
   const f = await fixture(t);
   const key = await readFile(join(f.state, "health.key"), "utf8");
-  assert.equal(await probe(key, f.http), "ready");
-  assert.equal(await probe("a".repeat(64), f.http), "other");
+  assert.deepEqual(await probe(key, f.http), { state: "ready", pid: process.pid });
+  assert.deepEqual(await serviceStatus(f.state, f.http), { state: "ready", pid: process.pid });
+  assert.deepEqual(await probe("a".repeat(64), f.http), { state: "other" });
   let received;
   const other = await listen(t, createServer((req, res) => {
     received = req.headers;
     res.end(JSON.stringify({ proof: "a".repeat(64) }));
   }));
-  assert.equal(await probe(key, other), "other");
+  assert.deepEqual(await serviceStatus(f.state, other), { state: "other" });
   assert.equal(received.authorization, undefined);
+});
+
+test("service status accepts an older listener but does not trust an unsigned or tampered PID", async (t) => {
+  const f = await fixture(t);
+  const key = Buffer.from(await readFile(join(f.state, "health.key"), "utf8"), "hex");
+  let pidFields = () => ({});
+  const port = await listen(t, createServer((req, res) => {
+    const nonce = req.url.split("/").at(-1);
+    res.end(JSON.stringify({ proof: createHmac("sha256", key).update(nonce).digest("hex"), ...pidFields(nonce) }));
+  }));
+  assert.deepEqual(await serviceStatus(f.state, port), { state: "ready" });
+  pidFields = (nonce) => ({ pid: 1234, pidProof: createHmac("sha256", key).update(`pid:${nonce}:4321`).digest("hex") });
+  assert.deepEqual(await serviceStatus(f.state, port), { state: "ready" });
+});
+
+test("service status does not create state and treats an unverified listener as occupied", async (t) => {
+  const f = await fixture(t);
+  const absentState = join(f.state, "absent");
+  assert.deepEqual(await serviceStatus(absentState, f.http), { state: "other" });
+  await assert.rejects(lstat(absentState), { code: "ENOENT" });
+
+  const unused = createServer();
+  unused.listen(0, "127.0.0.1");
+  await once(unused, "listening");
+  const port = unused.address().port;
+  await new Promise((resolve) => unused.close(resolve));
+  assert.deepEqual(await serviceStatus(absentState, port), { state: "missing" });
+  await assert.rejects(lstat(absentState), { code: "ENOENT" });
 });

@@ -33,6 +33,8 @@ GitHub and Copilot credentials for their specified domains.
 | `misb down` | Select a running Sandbox with `peco`, remove its Herdr Machine registrations, and stop it without deleting the Sandbox. The internal Kit builder is excluded. |
 | `misb ls [args...]` | Pass arguments directly to `sbx ls`. |
 | `misb prune [args...]` | Pass arguments directly to `sbx prune`; saved Herdr Machine profiles are not removed. |
+| `misb service start` | Start the host service if it isn't already running, without starting or creating a Sandbox. |
+| `misb service status` | Check whether the host service is running, stopped, or unreachable on an occupied port. Show the PID when verified; exit with status 0 only when verified running. |
 
 Run `misb up` from a main Git checkout or one of its subdirectories. It does
 not support linked worktrees and does not fall back to a read/write host mount.
@@ -52,11 +54,10 @@ sbx run -d --name <sandbox-name>
 herdr machine add <sandbox-name>.sbx --remote-session default
 ```
 
-`misb up` starts the shared host publisher as needed; `misb down` leaves it
-running. After a host restart, run `node sbx/misb/server.mjs ensure` from the
-checkout to start the publisher again without creating another Sandbox. If a
-publisher from before `misb exit` is still running, stop that publisher first
-and run the same command to start the updated one.
+`misb up` starts the shared host service as needed; `misb down` leaves it
+running. After a host restart, use `misb service start` to start it without
+creating another Sandbox. If an old publisher is still running, stop that
+publisher process first; `misb service start` doesn't replace a running one.
 Background publisher logs stay in
 `${XDG_STATE_HOME:-$HOME/.local/state}/misb/port-publisher.log`.
 

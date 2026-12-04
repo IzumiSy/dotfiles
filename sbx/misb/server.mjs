@@ -36,6 +36,9 @@ const stateDir = () => join(isAbsolute(process.env.XDG_STATE_HOME ?? "")
 const newToken = () => randomBytes(32).toString("hex");
 const equal = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const proof = (key, nonce) => createHmac("sha256", Buffer.from(key, "hex")).update(nonce).digest("hex");
+// Keep the original health proof for older clients and authenticate the PID separately.
+const pidProof = (key, nonce, pid) => proof(key, `pid:${nonce}:${pid}`);
+const matchesProof = (actual, expected) => typeof actual === "string" && tokenPattern.test(actual) && equal(actual, expected);
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -245,7 +248,10 @@ export function createPublisher({ state = stateDir(), run = runSbx, herdr = runH
       let id;
       try {
         const health = req.url.match(healthRoute);
-        if (req.method === "GET" && health) return reply(res, 200, { proof: proof(key, health[1]) });
+        if (req.method === "GET" && health) {
+          const nonce = health[1];
+          return reply(res, 200, { proof: proof(key, nonce), pid: process.pid, pidProof: pidProof(key, nonce, process.pid) });
+        }
         const match = req.url.match(route);
         if (req.method !== "POST" || !match) throw new HttpError(404, "Unknown RPC route");
         const token = req.headers.authorization?.match(authorization)?.[1];
@@ -291,8 +297,9 @@ export function createPublisher({ state = stateDir(), run = runSbx, herdr = runH
   return server;
 }
 
-function healthKey(state) {
-  const key = ensurePrivate(join(state, "health.key"), newToken());
+function healthKey(state, { readOnly = false } = {}) {
+  const path = join(state, "health.key");
+  const key = readOnly ? readPrivate(path) : ensurePrivate(path, newToken());
   if (!tokenPattern.test(key)) throw new Error("Invalid port-publisher health key");
   return key;
 }
@@ -306,26 +313,41 @@ export function probe(key, port = listenPort) {
       res.setEncoding("utf8");
       res.on("data", (chunk) => {
         text += chunk;
-        if (text.length > 256) { resolve("other"); req.destroy(); }
+        if (text.length > 256) { resolve({ state: "other" }); req.destroy(); }
       });
       res.on("end", () => {
-        let actual;
-        try { actual = JSON.parse(text)?.proof; } catch { /* not our service */ }
-        resolve(res.statusCode === 200 && typeof actual === "string" && tokenPattern.test(actual) &&
-          equal(actual, proof(key, nonce)) ? "ready" : "other");
+        let body;
+        try { body = JSON.parse(text); } catch { /* not our service */ }
+        if (key === undefined || res.statusCode !== 200 || !matchesProof(body?.proof, proof(key, nonce))) {
+          return resolve({ state: "other" });
+        }
+        const { pid } = body;
+        const verified = Number.isSafeInteger(pid) && pid > 0 && matchesProof(body.pidProof, pidProof(key, nonce, pid));
+        resolve(verified ? { state: "ready", pid } : { state: "ready" });
       });
-      res.on("error", () => resolve("other"));
+      res.on("error", () => resolve({ state: "other" }));
     });
-    const deadline = setTimeout(() => { resolve("other"); req.destroy(); }, 500);
+    const deadline = setTimeout(() => { resolve({ state: "other" }); req.destroy(); }, 500);
     req.on("close", () => clearTimeout(deadline));
-    req.on("error", (error) => resolve(error.code === "ECONNREFUSED" ? "missing" : "other"));
+    req.on("error", (error) => resolve({ state: error.code === "ECONNREFUSED" ? "missing" : "other" }));
   });
+}
+
+export function serviceStatus(state = stateDir(), port = listenPort) {
+  let key;
+  try {
+    checkPrivate(lstatSync(state), 0o700, "isDirectory");
+    key = healthKey(state, { readOnly: true });
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  return probe(key, port);
 }
 
 export async function ensure(state = stateDir()) {
   prepareState(state);
   const key = healthKey(state);
-  const status = await probe(key);
+  const { state: status } = await probe(key);
   if (status === "ready") return;
   if (status === "other") throw new Error(`Port ${listenPort} is occupied by a different or unresponsive service`);
   const path = join(state, "port-publisher.log");
@@ -343,9 +365,9 @@ export async function ensure(state = stateDir()) {
     closeSync(log);
   }
   for (let attempt = 0; attempt < 30; attempt++) {
-    const result = await probe(key);
-    if (result === "ready") return;
-    if (result === "other") break;
+    const { state: status } = await probe(key);
+    if (status === "ready") return;
+    if (status === "other") break;
     await delay(100);
   }
   throw new Error(`Port publisher did not start; see ${path}`);

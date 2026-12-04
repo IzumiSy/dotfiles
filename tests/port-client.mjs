@@ -42,7 +42,7 @@ test("RPC refuses malformed credentials before running curl and sanitizes errors
     [response({ error: token }, 401), /authentication failed/],
     [response({ error: token }, 403), /network policy/],
     [response({ error: token }, 302), /request failed/],
-    [{ status: 22, stderr: token }, /Cannot reach/],
+    [{ status: 22, stderr: token }, /misb service start/],
     [{ status: 0, stdout: `proxy response ${token}\n200` }, /Invalid response/],
   ]) {
     assert.throws(() => mockedRpc(() => result)("list"), (error) => {
@@ -152,7 +152,7 @@ test("installed CLI resolves the sandbox client without packaging host commands"
   symlinkSync("cli.mjs", bin);
   const exec = (...args) => spawnSync(process.execPath, [bin, ...args], { encoding: "utf8" });
   assert.equal(exec("--help").stdout.trim(), "Usage in a sandbox: misb map | unmap | open | exit");
-  for (const command of ["serve", "up", "client", "toString"]) assert.equal(exec(command).status, 1);
+  for (const command of ["serve", "service", "up", "client", "toString"]) assert.equal(exec(command).status, 1);
   for (const command of ["map", "unmap", "open", "exit"]) {
     const result = exec(command);
     assert.equal(result.status, 1);
