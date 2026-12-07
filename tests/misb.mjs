@@ -21,10 +21,14 @@ function fixture(t) {
   const bin = join(root, "bin with spaces");
   const workspace = join(root, "Mixed Workspace");
   const cwd = join(workspace, "subdir");
+  const home = join(root, "home with spaces");
+  const pictures = join(home, "Pictures");
   const priorCwd = process.cwd();
   const prior = { ...process.env };
   t.after(() => {
     process.chdir(priorCwd);
+    if (prior.HOME === undefined) delete process.env.HOME;
+    else process.env.HOME = prior.HOME;
     process.env.PATH = prior.PATH;
     if (prior.PI_CODING_AGENT_DIR === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = prior.PI_CODING_AGENT_DIR;
@@ -34,7 +38,9 @@ function fixture(t) {
   });
   mkdirSync(bin);
   mkdirSync(cwd, { recursive: true });
+  mkdirSync(pictures, { recursive: true });
   process.chdir(cwd);
+  process.env.HOME = home;
   process.env.PATH = [bin, process.env.PATH].join(delimiter);
   const piDir = join(root, "Pi's config with spaces");
   process.env.PI_CODING_AGENT_DIR = piDir;
@@ -98,7 +104,7 @@ printf '%s\\n' "$PI_CODING_AGENT_DIR" '${piToken}'
   };
   const commands = hostCommands({ run, publisher, randomId: () => settings.ids.shift() });
   return {
-    root, workspace, piDir, settings, calls,
+    root, workspace, pictures, piDir, settings, calls,
     keys: () => calls.map(({ key }) => key),
     call: (key) => calls.find((call) => call.key === key),
     invoke: async (command, ...args) => commands[command](args),
@@ -248,12 +254,16 @@ test("up initializes the clone without attaching a terminal, then detaches, enro
   const f = fixture(t);
   await f.invoke("up", "manual");
   const name = sandboxName(f.workspace, "manual");
+  const mac = process.platform === "darwin";
   assert.deepEqual(f.keys().filter((key) => !key.startsWith("git ")), [
-    "sbx ls", "pi", "publisher check", "sbx secret github", "sbx secret pi-copilot", "sbx create", "sbx init",
+    "sbx ls", "pi", "publisher check", ...(mac ? ["publisher check"] : []),
+    "sbx secret github", "sbx secret pi-copilot", "sbx create", "sbx init",
     "sbx detach", "sbx inspect", "publisher ensure", "publisher enroll", "sbx exec", "herdr list", "herdr add",
   ]);
-  assert.deepEqual(f.call("publisher check").args, [f.workspace]);
+  assert.deepEqual(f.calls.filter(({ key }) => key === "publisher check").map(({ args }) => args[0]),
+    mac ? [f.workspace, f.pictures] : [f.workspace]);
   assert.deepEqual(f.call("sbx create").args, ["create", "--clone", "--name", name, kit, f.workspace,
+    ...(mac ? [`${f.pictures}:/home/agent/Pictures:ro`] : []),
     "--kit-arg", `copilot_host=${endpoint}`, "--env", `PI_COPILOT_BASE_URL=https://${endpoint}`]);
   assert.deepEqual(f.call("sbx init").args,
     ["exec", "--no-progress", "--user", "agent", name, "/bin/bash", "/tmp/entrypoint.sh", "-c", ":"]);
@@ -286,6 +296,18 @@ test("up initializes the clone without attaching a terminal, then detaches, enro
   for (const { args = [] } of f.calls) {
     assert.doesNotMatch(JSON.stringify(args), new RegExp(`test-secret|${credential.token}`));
   }
+});
+
+test("up on macOS refuses a missing or symlinked Pictures directory before registering secrets", {
+  skip: process.platform !== "darwin",
+}, async (t) => {
+  const f = fixture(t);
+  rmSync(f.pictures, { recursive: true });
+  await assert.rejects(() => f.invoke("up", "screenshots"), /requires ~\/Pictures to be a real directory/);
+  symlinkSync(f.root, f.pictures);
+  await assert.rejects(() => f.invoke("up", "screenshots"), /requires ~\/Pictures to be a real directory/);
+  assert.equal(f.call("sbx secret github"), undefined);
+  assert.equal(f.call("sbx create"), undefined);
 });
 
 test("up retries occupied generated IDs; explicit IDs are not reused; Herdr labels are collision-safe", async (t) => {

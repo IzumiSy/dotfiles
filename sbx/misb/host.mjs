@@ -112,13 +112,22 @@ async function up(args, { run, publisher, randomId }) {
   if (!endpoint) throw new Error("Host Pi token has no supported Copilot API endpoint.");
   const copilotHost = endpoint.replace(/^proxy-ep=proxy\./, "api.");
   publisher.checkWorkspace(workspace);
+  const workspaces = [workspace];
+  if (process.platform === "darwin") {
+    const pictures = join(home, "Pictures");
+    if (!isAbsolute(pictures) || pictures.includes(":") || !lstatSync(pictures, { throwIfNoEntry: false })?.isDirectory()) {
+      throw new Error("misb up requires ~/Pictures to be a real directory at an absolute path without colons.");
+    }
+    publisher.checkWorkspace(pictures);
+    workspaces.push(`${pictures}:/home/agent/Pictures:ro`);
+  }
   // sbx executes this string via a shell. Only quote paths and fixed arguments, never the token.
   const copilot = ["env", `HOME=${home}`, `PATH=${process.env.PATH ?? ""}`, `PI_CODING_AGENT_DIR=${piDir}`,
     pi, ...piArgs].map(quote).join(" ");
   run(sbx, ["secret", "set", "github", "--sandbox", name, "--force", "--command", "gh auth token", "--refresh", "on-demand"], { quiet: true });
   run(sbx, ["secret", "set", "pi-copilot", "--sandbox", name, "--force", "--command", copilot, "--refresh", "1m"], { quiet: true });
 
-  run(sbx, ["create", "--clone", "--name", name, kit, workspace,
+  run(sbx, ["create", "--clone", "--name", name, kit, ...workspaces,
     "--kit-arg", `copilot_host=${copilotHost}`, "--env", `PI_COPILOT_BASE_URL=https://${copilotHost}`]);
   run(sbx, ["exec", "--no-progress", "--user", "agent", name, "/bin/bash", "/tmp/entrypoint.sh", "-c", ":"],
     { capture: true });
