@@ -45,12 +45,13 @@ the same ID in this checkout, even a stopped one, is an error. The full name
 printed at startup is `sbx-<repository>-<path hash>-<id>`; Herdr normally shows
 `<repository>-<id>`.
 
-On macOS, `misb up` also mounts the entire host `~/Pictures` directory at
-`/home/agent/Pictures` (`~/Pictures` for the agent) inside each new Sandbox,
-read-only. Screenshots saved under the host's `~/Pictures` are visible immediately.
+On macOS, `misb up` also mounts the entire host `~/Pictures` directory read-only
+at the same absolute path inside each new Sandbox (for example,
+`/Users/<user>/Pictures`). This lets Pi use the path from a dragged-in screenshot
+as-is. If a new file is missing from the directory listing, try its exact path.
 The Sandbox can read everything there but cannot edit or delete host files.
-The host directory must exist and must not be a symlink. Existing Sandboxes do
-not gain the mount.
+The host directory must exist and must not be a symlink. Existing Sandbox mounts
+are unchanged.
 
 Open a Herdr workspace on that Machine and run `pi` in a pane. `misb down`
 removes profiles targeting `<sandbox-name>.sbx` before stopping, so Herdr does

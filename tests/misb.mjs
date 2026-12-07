@@ -263,7 +263,7 @@ test("up initializes the clone without attaching a terminal, then detaches, enro
   assert.deepEqual(f.calls.filter(({ key }) => key === "publisher check").map(({ args }) => args[0]),
     mac ? [f.workspace, f.pictures] : [f.workspace]);
   assert.deepEqual(f.call("sbx create").args, ["create", "--clone", "--name", name, kit, f.workspace,
-    ...(mac ? [`${f.pictures}:/home/agent/Pictures:ro`] : []),
+    ...(mac ? [`${f.pictures}:ro`] : []),
     "--kit-arg", `copilot_host=${endpoint}`, "--env", `PI_COPILOT_BASE_URL=https://${endpoint}`]);
   assert.deepEqual(f.call("sbx init").args,
     ["exec", "--no-progress", "--user", "agent", name, "/bin/bash", "/tmp/entrypoint.sh", "-c", ":"]);

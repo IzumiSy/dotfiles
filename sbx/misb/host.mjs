@@ -119,7 +119,7 @@ async function up(args, { run, publisher, randomId }) {
       throw new Error("misb up requires ~/Pictures to be a real directory at an absolute path without colons.");
     }
     publisher.checkWorkspace(pictures);
-    workspaces.push(`${pictures}:/home/agent/Pictures:ro`);
+    workspaces.push(`${pictures}:ro`);
   }
   // sbx executes this string via a shell. Only quote paths and fixed arguments, never the token.
   const copilot = ["env", `HOME=${home}`, `PATH=${process.env.PATH ?? ""}`, `PI_CODING_AGENT_DIR=${piDir}`,
