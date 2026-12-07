@@ -11,6 +11,7 @@ import { hostCommands } from "../sbx/misb/host.mjs";
 const kit = fileURLToPath(new URL("../sbx", import.meta.url));
 const uuid = "9ed84422-15bb-491d-bdb8-8ebb3146d68d";
 const credential = { id: uuid, token: "1".repeat(64) };
+const piSessions = "/home/agent/.pi/agent/sessions";
 const piToken = "tid=test;exp=9999999999;proxy-ep=proxy.business.githubcopilot.com;test-secret";
 const endpoint = "api.business.githubcopilot.com";
 const piArgs = ["auth", "print-bearer-token", "--provider", "github-copilot", "--min-expiry", "5m"];
@@ -56,7 +57,7 @@ printf '%s\\n' "$PI_CODING_AGENT_DIR" '${piToken}'
 
   const calls = [];
   const settings = { workspace, inventory: [], token: piToken, machineList: [], choice: "two", ids: ["a7f3c2"] };
-  let name;
+  let name, sessionDir;
   function record(key, args, options) {
     calls.push({ key, args, options });
     if (settings.fail === key) throw exited(29);
@@ -64,8 +65,7 @@ printf '%s\\n' "$PI_CODING_AGENT_DIR" '${piToken}'
   function run(program, args, options = {}) {
     const tool = basename(program);
     const [command, sub] = args;
-    const key = tool === "sbx" && command === "--no-input" && sub === "cp" ? "sbx cp" :
-      tool === "git" ? `git ${args.at(-1)}` :
+    const key = tool === "git" ? `git ${args.at(-1)}` :
       tool === "sbx" && command === "exec" && sub === "--no-progress" ? "sbx init" :
         tool === "sbx" && command === "run" && sub === "-d" ? "sbx detach" :
           tool === "sbx" && command === "secret" ? `sbx secret ${args[2]}` :
@@ -83,10 +83,12 @@ printf '%s\\n' "$PI_CODING_AGENT_DIR" '${piToken}'
         assert.equal((options.env ?? process.env).PI_CODING_AGENT_DIR, piDir);
         return `${settings.token}\n`;
       case "sbx ls": return sub === "--json" ? JSON.stringify(settings.inventory) : "";
-      case "sbx create": name = args[args.indexOf("--name") + 1]; return "";
-      case "sbx inspect": return JSON.stringify(settings.archiveByName?.[sub] ?? settings.archiveInfo ??
-        { id: uuid, name, kits: [settings.inspectKit ?? kit] });
-      case "sbx cp": return settings.copy(args.at(-1), args.at(-2));
+      case "sbx create":
+        name = args[args.indexOf("--name") + 1];
+        sessionDir = args.find((arg) => arg.endsWith(`:${piSessions}`))?.split(":")[0];
+        return "";
+      case "sbx inspect": return JSON.stringify({ id: uuid, name, kits: [settings.inspectKit ?? kit],
+        host_mounts: [{ host_path: sessionDir, container_target: piSessions, read_only: settings.readOnlySessions ?? false }] });
       case "herdr list": return JSON.stringify(settings.machineList);
       case "peco":
         if (settings.cancel) throw exited(1);
@@ -105,19 +107,20 @@ printf '%s\\n' "$PI_CODING_AGENT_DIR" '${piToken}'
   const commands = hostCommands({ run, publisher, randomId: () => settings.ids.shift() });
   return {
     root, workspace, pictures, piDir, settings, calls,
+    get sessionDir() { return sessionDir; },
     keys: () => calls.map(({ key }) => key),
     call: (key) => calls.find((call) => call.key === key),
     invoke: async (command, ...args) => commands[command](args),
   };
 }
 
-test("host CLI keeps the legacy command set and does not expose server commands", () => {
+test("host CLI does not expose the removed archive command or server commands", () => {
   const cli = fileURLToPath(new URL("../sbx/misb/cli.mjs", import.meta.url));
   const exec = (...args) => spawnSync(process.execPath, [cli, ...args], { encoding: "utf8" });
   const help = exec().stdout;
-  assert.match(help, /misb up \[id\] \| down \| ls \[args\.\.\.\] \| prune \[args\.\.\.\] \| archive \[sandbox-name\] \| service start\/status/);
+  assert.match(help, /misb up \[id\] \| down \| ls \[args\.\.\.\] \| prune \[args\.\.\.\] \| service start\/status/);
   for (const command of ["help", "-h", "--help"]) assert.equal(exec(command).stdout, help);
-  for (const command of ["serve", "client", "map", "unmap", "open", "exit", "constructor", "__proto__"]) {
+  for (const command of ["serve", "client", "map", "unmap", "open", "exit", "archive", "constructor", "__proto__"]) {
     const result = exec(command);
     assert.equal(result.status, 1);
     assert.match(result.stderr, /Unknown host command/);
@@ -151,97 +154,6 @@ test("service start and status only operate on the host service", async (t) => {
   assert.deepEqual(f.calls, []);
 });
 
-test("archive saves private, separate Pi snapshots without changing sandbox state", async (t) => {
-  const f = fixture(t);
-  const name = "sbx-dotfiles-task";
-  const cwd = "--workspace--";
-  const payload = '{"type":"session","id":"test"}\n';
-  f.settings.archiveInfo = { name, id: uuid, state: "running" };
-  f.settings.copy = (dest) => {
-    mkdirSync(join(dest, cwd), { recursive: true });
-    writeFileSync(join(dest, cwd, "session.jsonl"), payload);
-    writeFileSync(join(dest, cwd, "auth.json"), "not a session");
-    symlinkSync("auth.json", join(dest, cwd, "linked.jsonl"));
-    symlinkSync(cwd, join(dest, "linked-workspace"));
-  };
-  t.mock.method(console, "log", () => {});
-  await f.invoke("archive", name);
-  assert.deepEqual(f.keys(), ["sbx inspect", "sbx cp", "sbx inspect"]);
-  assert.deepEqual(f.call("sbx cp").args.slice(0, -1), ["--no-input", "cp", `${name}:/home/agent/.pi/agent/sessions`]);
-  await f.invoke("archive", name);
-  const root = join(f.root, "state", "misb", "pi-sessions", uuid);
-  const snapshots = readdirSync(root);
-  assert.equal(snapshots.length, 2);
-  for (const snapshot of snapshots.map((entry) => join(root, entry))) {
-    assert.deepEqual(readdirSync(snapshot).sort(), [cwd, "sandbox.json"]);
-    assert.equal(statSync(snapshot).mode & 0o777, 0o700);
-    assert.equal(statSync(join(snapshot, cwd, "session.jsonl")).mode & 0o777, 0o600);
-    assert.deepEqual(readdirSync(join(snapshot, cwd)), ["session.jsonl"]);
-    assert.equal(readFileSync(join(snapshot, cwd, "session.jsonl"), "utf8"), payload);
-    assert.equal(JSON.parse(readFileSync(join(snapshot, "sandbox.json"), "utf8")).id, uuid);
-  }
-});
-
-test("archive rejects invalid targets and never publishes failed or empty copies", async (t) => {
-  const f = fixture(t);
-  await assert.rejects(() => f.invoke("archive", "--help"), /Usage/);
-  assert.deepEqual(f.keys(), []);
-  f.settings.archiveInfo = { name: "sandbox", id: "../../escape", state: "running" };
-  await assert.rejects(() => f.invoke("archive", "sandbox"), /Cannot verify/);
-  assert.deepEqual(f.keys(), ["sbx inspect"]);
-  f.settings.archiveInfo.id = uuid;
-  f.settings.archiveInfo.host_mounts = [{ host_path: f.root }];
-  await assert.rejects(() => f.invoke("archive", "sandbox"), /must not expose host misb state/);
-  assert.equal(f.keys().includes("sbx cp"), false);
-  delete f.settings.archiveInfo.host_mounts;
-  f.settings.copy = (dest) => { mkdirSync(dest); throw exited(29); };
-  assert.equal(await status(f.invoke("archive", "sandbox")), 29);
-  const root = join(f.root, "state", "misb", "pi-sessions", uuid);
-  assert.deepEqual(readdirSync(root), []);
-  f.settings.copy = (dest) => { mkdirSync(dest); };
-  await assert.rejects(() => f.invoke("archive", "sandbox"), /No Pi session files/);
-  assert.deepEqual(readdirSync(root), []);
-  f.settings.copy = () => { f.settings.archiveInfo.id = "another-id"; };
-  await assert.rejects(() => f.invoke("archive", "sandbox"), /sandbox changed/);
-  assert.deepEqual(readdirSync(root), []);
-});
-
-test("archive without a name attempts every running sandbox and reports partial failure", async (t) => {
-  const f = fixture(t);
-  const names = ["broken", "first", "second", "just-stopped", "stopped", "sbx-kit-builder"];
-  f.settings.inventory = names.map((name, i) => ({ name, id: `${i}${uuid.slice(1)}`, status: name === "stopped" ? "stopped" : "running" }));
-  f.settings.archiveByName = Object.fromEntries(f.settings.inventory.map((row) => [row.name, {
-    ...row, state: row.name === "just-stopped" ? "stopped" : row.status,
-  }]));
-  f.settings.copy = (dest, source) => {
-    if (source.startsWith("broken:")) throw exited(29);
-    mkdirSync(join(dest, "--workspace--"), { recursive: true });
-    writeFileSync(join(dest, "--workspace--", "session.jsonl"), '{"type":"session"}\n');
-  };
-  t.mock.method(console, "log", () => {});
-  const errors = t.mock.method(console, "error", () => {});
-  assert.equal(await f.invoke("archive"), 1);
-  assert.deepEqual(f.calls.filter(({ key }) => key === "sbx cp").map(({ args }) => args.at(-2).split(":")[0]),
-    ["broken", "first", "second"]);
-  assert.deepEqual(f.calls.filter(({ key }) => key === "sbx inspect").map(({ args }) => args[1]),
-    ["broken", "first", "first", "second", "second", "just-stopped"]);
-  assert.match(errors.mock.calls[0].arguments[0], /Could not archive broken/);
-  assert.match(errors.mock.calls[1].arguments[0], /Could not archive just-stopped/);
-  for (const name of ["first", "second"]) {
-    const root = join(f.root, "state", "misb", "pi-sessions", f.settings.archiveByName[name].id);
-    assert.equal(readdirSync(root).length, 1);
-  }
-});
-
-test("archive without a name is a no-op when no sandboxes are running", async (t) => {
-  const f = fixture(t);
-  f.settings.inventory = [{ name: "stopped", id: uuid, status: "stopped" }];
-  const log = t.mock.method(console, "log", () => {});
-  assert.equal(await f.invoke("archive"), 0);
-  assert.deepEqual(f.keys(), ["sbx ls"]);
-  assert.match(log.mock.calls[0].arguments[0], /No running sandboxes/);
-});
-
 const sandboxName = (workspace, id) =>
   `sbx-mixed-workspace-${createHash("sha256").update(workspace).digest("hex").slice(0, 12)}-${id}`;
 
@@ -263,10 +175,11 @@ test("up initializes the clone without attaching a terminal, then detaches, enro
   assert.deepEqual(f.calls.filter(({ key }) => key === "publisher check").map(({ args }) => args[0]),
     mac ? [f.workspace, f.pictures] : [f.workspace]);
   assert.deepEqual(f.call("sbx create").args, ["create", "--clone", "--name", name, kit, f.workspace,
-    ...(mac ? [`${f.pictures}:ro`] : []),
+    ...(mac ? [`${f.pictures}:ro`] : []), `${f.sessionDir}:${piSessions}`,
     "--kit-arg", `copilot_host=${endpoint}`, "--env", `PI_COPILOT_BASE_URL=https://${endpoint}`]);
-  assert.deepEqual(f.call("sbx init").args,
-    ["exec", "--no-progress", "--user", "agent", name, "/bin/bash", "/tmp/entrypoint.sh", "-c", ":"]);
+  assert.deepEqual(f.call("sbx init").args.slice(0, -1),
+    ["exec", "--no-progress", "--user", "agent", name, "/bin/bash", "/tmp/entrypoint.sh", "-c"]);
+  assert.ok(f.call("sbx init").args.at(-1).startsWith(`test -w ${piSessions} `));
   assert.deepEqual(f.call("sbx init").options, { capture: true });
   assert.deepEqual(f.call("sbx detach").args, ["run", "-d", "--name", name]);
   assert.equal(f.call("sbx detach").options.quiet, true);
@@ -296,6 +209,22 @@ test("up initializes the clone without attaching a terminal, then detaches, enro
   for (const { args = [] } of f.calls) {
     assert.doesNotMatch(JSON.stringify(args), new RegExp(`test-secret|${credential.token}`));
   }
+});
+
+test("up uses a fresh private host session directory even when a sandbox name is reused", async (t) => {
+  const f = fixture(t);
+  await f.invoke("up", "reuse");
+  const first = f.sessionDir;
+  const sessionRoot = join(f.root, "state", "misb", "pi-sessions");
+  assert.ok(first.startsWith(join(sessionRoot, `${sandboxName(f.workspace, "reuse")}-`)));
+  assert.equal(statSync(sessionRoot).mode & 0o777, 0o700);
+  assert.equal(statSync(first).mode & 0o777, 0o700);
+  const file = join(first, "session.jsonl");
+  writeFileSync(file, "original session\n");
+  await f.invoke("prune");
+  await f.invoke("up", "reuse");
+  assert.notEqual(f.sessionDir, first);
+  assert.equal(readFileSync(file, "utf8"), "original session\n");
 });
 
 test("up on macOS refuses a missing or symlinked Pictures directory before registering secrets", {
@@ -370,6 +299,10 @@ test("a failed initialization or enrollment does not register with Herdr", async
   f.settings.inspectKit = "/wrong/kit";
   await assert.rejects(() => f.invoke("up", "wrong-kit"));
   assert.equal(f.keys().at(-1), "sbx inspect");
+  delete f.settings.inspectKit;
+  f.settings.readOnlySessions = true;
+  await assert.rejects(() => f.invoke("up", "read-only"), /Cannot verify the writable Pi session mount/);
+  assert.equal(f.call("publisher enroll"), undefined);
 });
 
 test("down removes profiles for the selected Sandbox before stopping it", async (t) => {

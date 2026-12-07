@@ -82,6 +82,8 @@ build: |
   USER root
   RUN ln -s /usr/local/lib/misb/cli.mjs /usr/local/bin/misb
   USER agent
+  # Keep the parent directories agent-owned when Docker mounts sessions.
+  RUN mkdir -p /home/agent/.pi/agent/sessions
 
   # Shell startup and host-proxied Copilot configuration.
   COPY scripts/loopback-proxy.mjs /opt/loopback-proxy.mjs

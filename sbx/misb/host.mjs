@@ -1,7 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { accessSync, chmodSync, constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync,
-  readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, constants, lstatSync, mkdtempSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +9,7 @@ import * as hostPublisher from "./server.mjs";
 const kit = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const namePattern = /^[a-z0-9][a-z0-9.-]{0,62}$/i;
+const piSessions = "/home/agent/.pi/agent/sessions";
 const piArgs = ["auth", "print-bearer-token", "--provider", "github-copilot", "--min-expiry", "5m"];
 const withoutNewline = (text) => text.replace(/\n+$/, "");
 const quote = (arg) => `'${arg.replaceAll("'", "'\\''")}'`;
@@ -121,16 +121,19 @@ async function up(args, { run, publisher, randomId }) {
     publisher.checkWorkspace(pictures);
     workspaces.push(`${pictures}:ro`);
   }
+  const sessionRoot = realpathSync(hostPublisher.prepareState(join(hostPublisher.prepareState(), "pi-sessions")));
+  if (sessionRoot.includes(":")) throw new Error("misb Pi session storage path must not contain colons.");
   // sbx executes this string via a shell. Only quote paths and fixed arguments, never the token.
   const copilot = ["env", `HOME=${home}`, `PATH=${process.env.PATH ?? ""}`, `PI_CODING_AGENT_DIR=${piDir}`,
     pi, ...piArgs].map(quote).join(" ");
   run(sbx, ["secret", "set", "github", "--sandbox", name, "--force", "--command", "gh auth token", "--refresh", "on-demand"], { quiet: true });
   run(sbx, ["secret", "set", "pi-copilot", "--sandbox", name, "--force", "--command", copilot, "--refresh", "1m"], { quiet: true });
 
-  run(sbx, ["create", "--clone", "--name", name, kit, ...workspaces,
+  const sessionDir = mkdtempSync(join(sessionRoot, `${name}-`));
+  run(sbx, ["create", "--clone", "--name", name, kit, ...workspaces, `${sessionDir}:${piSessions}`,
     "--kit-arg", `copilot_host=${copilotHost}`, "--env", `PI_COPILOT_BASE_URL=https://${copilotHost}`]);
-  run(sbx, ["exec", "--no-progress", "--user", "agent", name, "/bin/bash", "/tmp/entrypoint.sh", "-c", ":"],
-    { capture: true });
+  run(sbx, ["exec", "--no-progress", "--user", "agent", name, "/bin/bash", "/tmp/entrypoint.sh", "-c",
+    `test -w ${piSessions} || { echo 'Pi session mount is not writable.' >&2; exit 1; }`], { capture: true });
   run(sbx, ["run", "-d", "--name", name], { quiet: true });
 
   const info = JSON.parse(run(sbx, ["inspect", name, "--json"], { capture: true }));
@@ -138,6 +141,11 @@ async function up(args, { run, publisher, randomId }) {
       typeof info.id !== "string" || !uuid.test(info.id)) {
     throw new Error("Cannot verify the newly created sandbox.");
   }
+  if (!Array.isArray(info.host_mounts) || !info.host_mounts.some((mount) =>
+    mount?.host_path === sessionDir && mount.container_target === piSessions && mount.read_only !== true)) {
+    throw new Error("Cannot verify the writable Pi session mount.");
+  }
+  console.log(`Pi sessions: ${sessionDir}`);
   await publisher.ensure();
   const enrollment = await publisher.enroll(name, info.id);
   run(sbx, ["exec", "-i", name, "sh", "-c", saveCredential, "sh", info.id], { input: JSON.stringify(enrollment) });
@@ -178,83 +186,6 @@ async function down(args, run) {
   });
 }
 
-function archiveSandbox(name, { sbx, run, runningId }) {
-  const inspect = () => JSON.parse(run(sbx, ["inspect", name, "--json"], { capture: true }));
-  const info = inspect();
-  if (info?.name !== name || typeof info.id !== "string" || !uuid.test(info.id) ||
-      !["running", "stopped"].includes(info.state)) throw new Error("Cannot verify the sandbox to archive.");
-  if (runningId && (info.id !== runningId || info.state !== "running")) {
-    throw new Error("Sandbox is no longer running or has been replaced.");
-  }
-
-  const state = hostPublisher.prepareState();
-  for (const mount of info.host_mounts ?? []) hostPublisher.checkWorkspace(mount.host_path, state);
-  const archives = hostPublisher.prepareState(join(state, "pi-sessions"));
-  const root = hostPublisher.prepareState(join(archives, info.id));
-  const staging = mkdtempSync(join(root, ".staging-"));
-  try {
-    const source = join(staging, "incoming");
-    const snapshot = join(staging, "snapshot");
-    if (info.state === "stopped") console.warn("sbx cp starts stopped sandboxes; this sandbox will be left running.");
-    run(sbx, ["--no-input", "cp", `${name}:/home/agent/.pi/agent/sessions`, source]);
-    const current = inspect();
-    if (current?.id !== info.id || current.name !== name) throw new Error("The sandbox changed during the archive.");
-    mkdirSync(snapshot, { mode: 0o700 });
-    let count = 0;
-    if (lstatSync(source, { throwIfNoEntry: false })?.isDirectory()) {
-      // Pi stores sessions one directory per working directory. Never follow copied symlinks.
-      for (const cwd of readdirSync(source, { withFileTypes: true }).filter((entry) => entry.isDirectory())) {
-        const dir = join(source, cwd.name);
-        const sessions = readdirSync(dir, { withFileTypes: true })
-          .filter((entry) => entry.isFile() && entry.name.endsWith(".jsonl"));
-        if (!sessions.length) continue;
-        const target = join(snapshot, cwd.name);
-        mkdirSync(target, { mode: 0o700 });
-        for (const file of sessions) {
-          const destination = join(target, file.name);
-          copyFileSync(join(dir, file.name), destination, constants.COPYFILE_EXCL);
-          chmodSync(destination, 0o600);
-          count++;
-        }
-      }
-    }
-    if (!count) throw new Error("No Pi session files found in the default session directory.");
-    const archivedAt = new Date().toISOString();
-    writeFileSync(join(snapshot, "sandbox.json"), `${JSON.stringify({ id: info.id, name, archivedAt })}\n`, { flag: "wx", mode: 0o600 });
-    const destination = join(root, `${archivedAt.replaceAll(":", "-")}-${basename(staging).slice(".staging-".length)}`);
-    renameSync(snapshot, destination);
-    console.log(`Archived ${count} Pi session file(s) to ${destination}`);
-  } finally {
-    rmSync(staging, { recursive: true, force: true });
-  }
-}
-
-function archive(args, run) {
-  const [name] = args;
-  if (args.length > 1 || (name !== undefined && !namePattern.test(name))) {
-    throw new Error("Usage: misb archive [sandbox-name]");
-  }
-  const sbx = findTool("sbx");
-  if (name !== undefined) return archiveSandbox(name, { sbx, run });
-
-  const inventory = JSON.parse(run(sbx, ["ls", "--json"], { capture: true }));
-  if (!Array.isArray(inventory)) throw new Error("Invalid sbx inventory.");
-  const running = inventory.filter((row) => row?.status === "running" && row.name !== "sbx-kit-builder");
-  if (running.some((row) => typeof row.name !== "string" || !namePattern.test(row.name) ||
-      typeof row.id !== "string" || !uuid.test(row.id))) throw new Error("Invalid running sandbox in sbx inventory.");
-  if (!running.length) console.log("No running sandboxes to archive.");
-  let status = 0;
-  for (const { name, id } of running) {
-    try {
-      archiveSandbox(name, { sbx, run, runningId: id });
-    } catch (error) {
-      console.error(`Could not archive ${name}: ${error.message || `sbx exited with status ${error.exitCode}`}`);
-      status = 1;
-    }
-  }
-  return status;
-}
-
 async function service(args, publisher) {
   const [command] = args;
   const commands = {
@@ -282,7 +213,6 @@ export function hostCommands({ run = runCommand, publisher = hostPublisher,
     down: (args) => down(args, run),
     ls: passthrough("ls"),
     prune: passthrough("prune"),
-    archive: (args) => archive(args, run),
     service: (args) => service(args, publisher),
   };
 }

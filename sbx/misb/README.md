@@ -33,7 +33,6 @@ GitHub and Copilot credentials for their specified domains.
 | `misb down` | Select a running Sandbox with `peco`, remove its Herdr Machine registrations, and stop it without deleting the Sandbox. The internal Kit builder is excluded. |
 | `misb ls [args...]` | Pass arguments directly to `sbx ls`. |
 | `misb prune [args...]` | Pass arguments directly to `sbx prune`; saved Herdr Machine profiles are not removed. |
-| `misb archive [sandbox-name]` | Copy Pi sessions to a private host archive. With no name, archive all running Sandboxes except the internal Kit builder. |
 | `misb service start` | Start the host service if it isn't already running, without starting or creating a Sandbox. |
 | `misb service status` | Check whether the host service is running, stopped, or unreachable on an occupied port. Show the PID when verified; exit with status 0 only when verified running. |
 
@@ -70,23 +69,24 @@ publisher process first; `misb service start` doesn't replace a running one.
 Background publisher logs stay in
 `${XDG_STATE_HOME:-$HOME/.local/state}/misb/port-publisher.log`.
 
-## Archive Pi sessions before deleting a Sandbox
+## Pi session history
 
-Quit Pi to finish writing its session, then run `misb archive <sandbox-name>`
-on the host, or `misb archive` to archive all running Sandboxes. In bulk mode,
-failures are reported per Sandbox without skipping the rest, and the command
-exits nonzero if any archive fails. This copies `.jsonl` files from Pi's default
-session directory (`/home/agent/.pi/agent/sessions`), not credentials or settings. Each invocation
-writes a separate snapshot and prints its path under
-`${XDG_STATE_HOME:-$HOME/.local/state}/misb/pi-sessions/<sandbox-uuid>/`.
-Treat snapshots as sensitive: they can include conversation text and command
-output. Custom Pi session directories are not included.
+`misb up` creates a private host directory for each new Sandbox under
+`${XDG_STATE_HOME:-$HOME/.local/state}/misb/pi-sessions/` and prints its path.
+New directories are named `<sandbox-name>-<random-suffix>`.
+Only Pi's default session directory (`/home/agent/.pi/agent/sessions`) is mounted
+read-write. Pi writes history there directly; its settings, credentials, and
+custom session directories are not included.
 
-If you explicitly name a stopped Sandbox, Docker starts it to copy the files
-and `misb` leaves it running. A running Sandbox that stops just as copying
-begins may also be started by Docker. To prune it afterward, stop it again.
-`misb prune` and `sbx rm` do not archive automatically; check that the archive
-succeeded before deleting the Sandbox.
+`sbx rm` and `misb prune` leave these host directories in place. This is live
+storage, not a backup: changes or deletions inside the mount also affect the
+host files. Treat the files as sensitive; they can include conversation text
+and command output.
+
+Sandboxes created before this change still store sessions inside the Sandbox.
+For those, quit Pi and use `sbx cp` to copy the session directory to a private
+host location before deleting the Sandbox. Snapshots from the old `misb archive`
+command remain untouched in their original UUID-named directories.
 
 ## Sandbox commands
 
