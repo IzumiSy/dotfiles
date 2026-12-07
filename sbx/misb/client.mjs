@@ -63,12 +63,12 @@ function pick(prompt, rows) {
   return result.status === 0 ? result.stdout.replace(/\r?\n$/, "") : null;
 }
 
-function askHostPort() {
+function ask(prompt) {
   const line = createInterface({ input: process.stdin, output: process.stderr, terminal: true });
   return new Promise((resolve) => {
     line.once("close", () => resolve(null));
     line.once("SIGINT", () => line.close());
-    line.question("Host port [Enter: auto]: ", (answer) => { resolve(answer); line.close(); });
+    line.question(prompt, (answer) => { resolve(answer); line.close(); });
   });
 }
 
@@ -79,7 +79,7 @@ async function selectPort(choose, prompt, rows) {
   return rows.get(choice);
 }
 
-async function mapPort({ rpc, listeners, choose, readHostPort, print }) {
+async function mapPort({ rpc, listeners, choose, ask, print }) {
   const owners = new Map();
   for (const { port, process, loopback } of await listeners()) {
     if (loopback || !isPort(port)) continue;
@@ -91,7 +91,7 @@ async function mapPort({ rpc, listeners, choose, readHostPort, print }) {
   const port = await selectPort(choose, "Port> ", rows);
   if (port === null) return 130;
 
-  const input = await readHostPort();
+  const input = await ask("Host port [Enter: auto]: ");
   if (input === null) return 130;
   const hostPort = input === "" ? null : Number(input);
   if (input !== "" && (!/^\d{1,5}$/.test(input) || !isPort(hostPort))) {
@@ -102,9 +102,15 @@ async function mapPort({ rpc, listeners, choose, readHostPort, print }) {
   return 0;
 }
 
-async function useMapping(operation, prompt, verb, { rpc, choose, print }) {
+async function useMapping(operation, prompt, verb, io) {
+  const { rpc, choose, ask, print } = io;
   const rows = new Map((await rpc("list")).map((mapping) => [`${mapping.port}\t${urlFor(mapping)}`, mapping]));
-  if (!rows.size) throw new Error("No active loopback TCP mappings; run misb map first.");
+  if (!rows.size) {
+    if (operation !== "open") throw new Error("No active loopback TCP mappings; run misb map first.");
+    const answer = await ask("No active loopback TCP mappings. Run misb map? [y/N] ");
+    if (answer === null) return 130;
+    return /^y(es)?$/i.test(answer.trim()) ? mapPort(io) : 0;
+  }
   const selected = await selectPort(choose, prompt, rows);
   if (selected === null) return 130;
 
@@ -129,6 +135,6 @@ export function clientCommands(usage) {
   return Object.fromEntries(Object.entries(sandboxCommands).map(([name, handler]) => [name, (args) => {
     if (args.length) throw new Error(usage);
     if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error("misb sandbox commands require an interactive terminal.");
-    return handler({ rpc: createRpc(), listeners: scan, choose: pick, readHostPort: askHostPort, print: console.log });
+    return handler({ rpc: createRpc(), listeners: scan, choose: pick, ask, print: console.log });
   }]));
 }

@@ -93,7 +93,7 @@ succeeded before deleting the Sandbox.
 | --- | --- |
 | `misb map` | Select a reachable TCP listener, then enter a host port or leave it blank to reuse a mapping or let Docker assign one. |
 | `misb unmap` | Select and remove an active loopback TCP mapping for this Sandbox. |
-| `misb open` | Select an active loopback TCP mapping and open its HTTP URL in the host browser. |
+| `misb open` | Select a mapping and open its HTTP URL in the host browser. With no mappings, type `y` to run `misb map` in place, or press Enter to skip. |
 | `misb exit` | Ask the host to unregister and stop this Sandbox, without deleting it. |
 
 Port commands only handle IPv4 loopback TCP mappings and HTTP URLs. If a

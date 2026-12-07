@@ -80,7 +80,10 @@ test("map groups reachable listeners and accepts blank and explicit numeric host
         assert.deepEqual(rows, ["3000\tnode, worker"]);
         return rows[0];
       },
-      readHostPort: () => input,
+      ask: (prompt) => {
+        assert.equal(prompt, "Host port [Enter: auto]: ");
+        return input;
+      },
       rpc: (...args) => { calls.push(args); return { ...mapping, hostPort: hostPort ?? mapping.hostPort }; },
       print: (message) => messages.push(message),
     });
@@ -94,11 +97,11 @@ test("map never calls RPC for unavailable, forged, cancelled or malformed select
   const never = () => assert.fail("unexpected action");
   const opts = { listeners: () => [reachable], choose: (_prompt, rows) => rows[0], rpc: never };
   await assert.rejects(sandboxCommands.map({ ...opts, listeners: () => [loopback], choose: never }), /No reachable/);
-  await assert.rejects(sandboxCommands.map({ ...opts, choose: () => "9000\tprivate", readHostPort: never }), /listed port/);
-  assert.equal(await sandboxCommands.map({ ...opts, choose: () => null, readHostPort: never }), 130);
-  assert.equal(await sandboxCommands.map({ ...opts, readHostPort: () => null }), 130);
+  await assert.rejects(sandboxCommands.map({ ...opts, choose: () => "9000\tprivate", ask: never }), /listed port/);
+  assert.equal(await sandboxCommands.map({ ...opts, choose: () => null, ask: never }), 130);
+  assert.equal(await sandboxCommands.map({ ...opts, ask: () => null }), 130);
   for (const input of ["0", "65536", "-1", "1e3", "1/udp"]) {
-    await assert.rejects(sandboxCommands.map({ ...opts, readHostPort: () => input }), /integer from 1 to 65535/);
+    await assert.rejects(sandboxCommands.map({ ...opts, ask: () => input }), /integer from 1 to 65535/);
   }
 });
 
@@ -123,7 +126,39 @@ test("open and unmap pass exactly the selected mapping; cancellation and stale s
     assert.equal(await handler({ ...opts, choose: () => "" }), 130);
     await assert.rejects(handler({ ...opts, choose: () => "3000\thttp://127.0.0.1:22/" }), /listed port/);
     assert.deepEqual(calls, [["list"], ["list"]]);
-    await assert.rejects(handler({ ...opts, rpc: () => [] }), /No active loopback/);
+  }
+  await assert.rejects(sandboxCommands.unmap({ rpc: () => [] }), /No active loopback/);
+});
+
+test("open without mappings offers to map and runs the normal map flow on confirmation", async () => {
+  const calls = [];
+  const messages = [];
+  const prompts = [];
+  const answers = [" Yes ", ""];
+  const status = await sandboxCommands.open({
+    rpc: (...args) => { calls.push(args); return args[0] === "list" ? [] : mapping; },
+    listeners: () => [reachable],
+    choose: (prompt, rows) => {
+      assert.equal(prompt, "Port> ");
+      assert.deepEqual(rows, ["3000\tnode"]);
+      return rows[0];
+    },
+    ask: (prompt) => { prompts.push(prompt); return answers.shift(); },
+    print: (message) => messages.push(message),
+  });
+  assert.equal(status, 0);
+  assert.deepEqual(prompts, ["No active loopback TCP mappings. Run misb map? [y/N] ", "Host port [Enter: auto]: "]);
+  assert.deepEqual(calls, [["list"], ["map", { port: 3000, hostPort: null }]]);
+  assert.deepEqual(messages, ["Mapped: sandbox:3000 → http://127.0.0.1:49152/"]);
+});
+
+test("open without mappings does nothing when declined or cancelled", async () => {
+  const never = () => assert.fail("unexpected action");
+  for (const [answer, status] of [["", 0], ["n", 0], ["maybe", 0], [null, 130]]) {
+    assert.equal(await sandboxCommands.open({
+      rpc: (operation) => { assert.equal(operation, "list"); return []; },
+      ask: () => answer, listeners: never, choose: never, print: never,
+    }), status);
   }
 });
 
