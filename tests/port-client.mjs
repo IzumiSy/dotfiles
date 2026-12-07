@@ -7,7 +7,7 @@ import test from "node:test";
 import { createRpc, sandboxCommands } from "../sbx/misb/client.mjs";
 
 const id = "7cdfd055-a46a-4872-9e7c-03390d414986";
-const token = "ab".repeat(32);
+const token = `sbx-test.local.${"ab".repeat(32)}`;
 const credential = JSON.stringify({ id, token });
 const mapping = { port: 3000, hostPort: 49152 };
 const response = (body, status = 200) => ({ status: 0, stdout: `${JSON.stringify(body)}\n${status}` });
@@ -34,7 +34,7 @@ test("RPC sends strict sandbox credentials via stdin and does not follow redirec
 
 test("RPC refuses malformed credentials before running curl and sanitizes errors", () => {
   for (const data of ["not JSON", "null", JSON.stringify({ id, token: `${token}\nheader = 'bad'` }),
-    JSON.stringify({ id: "../../unexpected", token })]) {
+    JSON.stringify({ id, token: "ab".repeat(32) }), JSON.stringify({ id: "../../unexpected", token })]) {
     const rpc = createRpc({ read: () => data, curl: () => assert.fail("curl started") });
     assert.throws(() => rpc("list"), /credentials; run misb up on the host/);
   }
@@ -174,7 +174,7 @@ test("exit sends only a request for its own sandbox and reports acceptance, not 
   assert.deepEqual(messages, ["Sandbox stop requested."]);
   assert.throws(() => mockedRpc(() => response({ accepted: false }, 202))("exit"), /Invalid response/);
   assert.throws(() => mockedRpc(() => response({ accepted: true }))("exit"), /request failed/);
-  assert.throws(() => mockedRpc(() => response({}, 404))("exit"), /restart it on the host/);
+  assert.throws(() => mockedRpc(() => response({}, 404))("exit"), /No matching port mapping or operation/);
 });
 
 test("installed CLI resolves the sandbox client without packaging host commands", (t) => {

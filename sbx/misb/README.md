@@ -64,9 +64,9 @@ herdr machine add <sandbox-name>.sbx --remote-session default
 
 `misb up` starts the shared host service as needed; `misb down` leaves it
 running. After a host restart, use `misb service start` to start it without
-creating another Sandbox. If an old publisher is still running, stop that
-publisher process first; `misb service start` doesn't replace a running one.
-Background publisher logs stay in
+creating another Sandbox. Before updating the publisher, stop the process
+reported by `misb service status`; then run `misb service start` after the update.
+Background logs stay in
 `${XDG_STATE_HOME:-$HOME/.local/state}/misb/port-publisher.log`.
 
 ## Pi session history
@@ -104,6 +104,5 @@ the Kit's relay or bind the service to `0.0.0.0` inside the Sandbox.
 `misb exit` stops all processes in this Sandbox. Save your work first; the
 command reports that the host accepted the request, not that stopping has
 completed. Check `misb ls` and the publisher log on the host if it stays
-running. Existing enrollments and port commands remain compatible, but the
-new command needs a new Kit build and the updated host publisher. See the
-[Kit README](../README.md) for the network and credential boundaries.
+running. See the [Kit README](../README.md) for the network and credential
+boundaries.

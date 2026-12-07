@@ -53,8 +53,11 @@ in `~/loopback-proxy.log` inside the sandbox.
 The Kit installs only the [`misb` entry point](misb/cli.mjs) and its
 [client modules](misb/client.mjs). It allows RPC to `localhost:37641`, which
 `sbx` reaches from the sandbox via `host.docker.internal`. The
-[host server](misb/server.mjs) checks each sandbox's bearer token against its
-immutable ID. Port requests can act only on that sandbox's IPv4 loopback TCP
+[host server](misb/server.mjs) verifies each bearer token's HMAC, which binds it
+to the sandbox name and immutable ID, then checks the running sandbox before
+acting. The host uses one private `publisher.key` for sandbox credentials and
+service status proofs, with distinct signed messages for each. Port requests can
+act only on that sandbox's IPv4 loopback TCP
 mappings; they cannot supply arbitrary host addresses or URLs. `misb exit`
 can only request that the host unregister and stop the enrolled sandbox.
 Processes that can read the sandbox's publisher token can request that stop.
@@ -63,5 +66,6 @@ you trust.
 
 Host state stays outside the sandbox workspace, and `misb up` refuses a
 workspace that would expose it. If a sandbox is removed and later recreated
-under the same name, `misb up` enrolls its new sandbox UUID; the old token cannot
-control the replacement.
+under the same name, `misb up` signs a token for the new UUID; the old token
+cannot control the replacement. Restart the publisher after replacing its
+signing key; all previously issued tokens then become invalid.

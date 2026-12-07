@@ -16,7 +16,7 @@ const idPattern = new RegExp(`^${uuid}$`);
 const route = new RegExp(`^/v1/(${uuid})/(list|map|unmap|open|exit)$`);
 const healthRoute = /^\/health\/([0-9a-f]{64})$/;
 const tokenPattern = /^[0-9a-f]{64}$/;
-const authorization = /^Bearer ([0-9a-f]{64})$/;
+const authorization = /^Bearer ([A-Za-z0-9.-]{2,63})\.([0-9a-f]{64})$/;
 const validName = (name) => typeof name === "string" && name.length >= 2 && name.length <= 63 &&
   /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/i.test(name);
 const isPort = (port) => Number.isInteger(port) && port > 0 && port <= 65535;
@@ -36,8 +36,9 @@ const stateDir = () => join(isAbsolute(process.env.XDG_STATE_HOME ?? "")
 const newToken = () => randomBytes(32).toString("hex");
 const equal = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const proof = (key, nonce) => createHmac("sha256", Buffer.from(key, "hex")).update(nonce).digest("hex");
-// Keep the original health proof for older clients and authenticate the PID separately.
-const pidProof = (key, nonce, pid) => proof(key, `pid:${nonce}:${pid}`);
+// Health proofs start with a fixed prefix; sandbox MACs start with a UUID.
+const healthProof = (key, nonce, pid) => proof(key, `health:${nonce}:${pid}`);
+const sandboxMac = (key, id, name) => proof(key, `${id}:${name}`);
 const matchesProof = (actual, expected) => typeof actual === "string" && tokenPattern.test(actual) && equal(actual, expected);
 
 class HttpError extends Error {
@@ -85,7 +86,7 @@ function ensurePrivate(file, contents) {
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
   }
-  // Link a complete file into place; concurrent enrollments cannot rotate a token.
+  // Link a complete file into place so concurrent callers agree on the key.
   const staging = `${file}.${newToken()}`;
   writeFileSync(staging, contents, { flag: "wx", mode: 0o600 });
   try {
@@ -98,12 +99,11 @@ function ensurePrivate(file, contents) {
   return readPrivate(file);
 }
 
-function readEnrollment(text, id) {
-  const record = JSON.parse(text);
-  if (record?.id !== id || !validName(record.name) || typeof record.token !== "string" || !tokenPattern.test(record.token)) {
-    throw new Error("Invalid misb enrollment");
-  }
-  return record;
+function signingKey(state, { readOnly = false } = {}) {
+  const path = join(state, "publisher.key");
+  const key = readOnly ? readPrivate(path) : ensurePrivate(path, newToken());
+  if (!tokenPattern.test(key)) throw new Error("Invalid port-publisher signing key");
+  return key;
 }
 
 async function sbx(run, args) {
@@ -147,10 +147,7 @@ export async function enroll(name, id, { state = stateDir(), run = runSbx } = {}
   if (!validName(name) || typeof id !== "string" || !idPattern.test(id)) throw new Error("Expected a sandbox name and UUID");
   await checkSandbox(run, { id, name });
   prepareState(state);
-  const file = join(state, `${id}.json`);
-  const record = readEnrollment(ensurePrivate(file, JSON.stringify({ id, name, token: newToken() })), id);
-  if (record.name !== name) throw new Error("Sandbox UUID is already enrolled under another name");
-  return { id, token: record.token };
+  return { id, token: `${name}.${sandboxMac(signingKey(state), id, name)}` };
 }
 
 async function mappings(run, name) {
@@ -236,7 +233,7 @@ function reply(res, status, data) {
 
 export function createPublisher({ state = stateDir(), run = runSbx, herdr = runHerdr, open = openBrowser } = {}) {
   prepareState(state);
-  const key = healthKey(state);
+  const key = signingKey(state);
   const busy = new Set();
   let nextOpen = 0;
   const openOnce = async (url) => {
@@ -251,20 +248,14 @@ export function createPublisher({ state = stateDir(), run = runSbx, herdr = runH
         const health = req.url.match(healthRoute);
         if (req.method === "GET" && health) {
           const nonce = health[1];
-          return reply(res, 200, { proof: proof(key, nonce), pid: process.pid, pidProof: pidProof(key, nonce, process.pid) });
+          return reply(res, 200, { pid: process.pid, proof: healthProof(key, nonce, process.pid) });
         }
         const match = req.url.match(route);
         if (req.method !== "POST" || !match) throw new HttpError(404, "Unknown RPC route");
-        const token = req.headers.authorization?.match(authorization)?.[1];
-        if (!token || req.headersDistinct.authorization?.length !== 1) throw new HttpError(401, "Invalid sandbox credential");
-        let record;
-        try {
-          record = readEnrollment(readPrivate(join(state, `${match[1]}.json`)), match[1]);
-        } catch (error) {
-          if (error.code === "ENOENT") throw new HttpError(401, "Invalid sandbox credential");
-          throw error;
-        }
-        if (!equal(token, record.token)) throw new HttpError(401, "Invalid sandbox credential");
+        const [, name, mac] = req.headers.authorization?.match(authorization) ?? [];
+        if (req.headersDistinct.authorization?.length !== 1 || !validName(name) ||
+            !equal(mac, sandboxMac(key, match[1], name))) throw new HttpError(401, "Invalid sandbox credential");
+        const record = { id: match[1], name };
         if (busy.has(record.id) || busy.size >= 8) throw new HttpError(429, "Port publisher busy; retry shortly");
         id = record.id;
         busy.add(id);
@@ -298,13 +289,6 @@ export function createPublisher({ state = stateDir(), run = runSbx, herdr = runH
   return server;
 }
 
-function healthKey(state, { readOnly = false } = {}) {
-  const path = join(state, "health.key");
-  const key = readOnly ? readPrivate(path) : ensurePrivate(path, newToken());
-  if (!tokenPattern.test(key)) throw new Error("Invalid port-publisher health key");
-  return key;
-}
-
 // Prove the listener knows our private key without sending sandbox or health credentials.
 export function probe(key, port = listenPort) {
   const nonce = newToken();
@@ -319,12 +303,10 @@ export function probe(key, port = listenPort) {
       res.on("end", () => {
         let body;
         try { body = JSON.parse(text); } catch { /* not our service */ }
-        if (key === undefined || res.statusCode !== 200 || !matchesProof(body?.proof, proof(key, nonce))) {
-          return resolve({ state: "other" });
-        }
-        const { pid } = body;
-        const verified = Number.isSafeInteger(pid) && pid > 0 && matchesProof(body.pidProof, pidProof(key, nonce, pid));
-        resolve(verified ? { state: "ready", pid } : { state: "ready" });
+        const pid = body?.pid;
+        if (key === undefined || res.statusCode !== 200 || !Number.isSafeInteger(pid) || pid <= 0 ||
+            !matchesProof(body.proof, healthProof(key, nonce, pid))) return resolve({ state: "other" });
+        resolve({ state: "ready", pid });
       });
       res.on("error", () => resolve({ state: "other" }));
     });
@@ -338,7 +320,7 @@ export function serviceStatus(state = stateDir(), port = listenPort) {
   let key;
   try {
     checkPrivate(lstatSync(state), 0o700, "isDirectory");
-    key = healthKey(state, { readOnly: true });
+    key = signingKey(state, { readOnly: true });
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
   }
@@ -347,7 +329,7 @@ export function serviceStatus(state = stateDir(), port = listenPort) {
 
 export async function ensure(state = stateDir()) {
   prepareState(state);
-  const key = healthKey(state);
+  const key = signingKey(state);
   const { state: status } = await probe(key);
   if (status === "ready") return;
   if (status === "other") throw new Error(`Port ${listenPort} is occupied by a different or unresponsive service`);
@@ -368,7 +350,7 @@ export async function ensure(state = stateDir()) {
   for (let attempt = 0; attempt < 30; attempt++) {
     const { state: status } = await probe(key);
     if (status === "ready") return;
-    if (status === "other") break;
+    if (status !== "missing") break;
     await delay(100);
   }
   throw new Error(`Port publisher did not start; see ${path}`);

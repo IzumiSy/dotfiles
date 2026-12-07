@@ -6,7 +6,7 @@ import { scan } from "./port-listeners.mjs";
 const credentialsPath = "/home/agent/.local/state/misb/publisher.json";
 const endpoint = "http://host.docker.internal:37641";
 const idPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-const tokenPattern = /^[0-9a-f]{64}$/;
+const tokenPattern = /^[A-Za-z0-9.-]{2,63}\.[0-9a-f]{64}$/;
 const isPort = (port) => Number.isInteger(port) && port > 0 && port <= 65535;
 const isMapping = (value) => value && typeof value === "object" && !Array.isArray(value) &&
   Object.keys(value).length === 2 && isPort(value.port) && isPort(value.hostPort);
@@ -39,8 +39,7 @@ export function createRpc({ read = () => readFileSync(credentialsPath, "utf8"), 
     if (status !== (operation === "exit" ? "202" : "200")) {
       throw new Error(({ 401: "Port-publisher authentication failed; run misb up on the host.",
         403: "Port-publisher access denied; check sandbox network policy.",
-        404: operation === "exit" ? "The host publisher does not support misb exit; restart it on the host."
-          : "The port mapping is no longer active.",
+        404: "No matching port mapping or operation.",
         409: "This sandbox is no longer enrolled; run misb up on the host.",
         429: "Port publisher busy; try again shortly.",
       })[status] ?? "Host port-publisher request failed.");

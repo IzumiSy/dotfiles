@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { once } from "node:events";
-import { chmod, lstat, mkdir, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { checkWorkspace, createPublisher, enroll, probe, serviceStatus } from "../sbx/misb/server.mjs";
 
-const alpha = { id: "00000000-0000-4000-8000-000000000001", name: "sbx-alpha", state: "running" };
+const alpha = { id: "00000000-0000-4000-8000-000000000001", name: "sbx-alpha.local", state: "running" };
 const beta = { id: "00000000-0000-4000-8000-000000000002", name: "sbx-beta", state: "running" };
 const loopback = (port, hostPort, fields = {}) => ({
   sandbox_port: port, host_port: hostPort, host_ip: "127.0.0.1", protocol: "tcp4", ...fields,
@@ -102,11 +102,12 @@ test("a workspace must not include host misb state, including through a symlink"
   }
 });
 
-test("enrollment is private, stable under repeated enrollment, and rejects unsafe state", async (t) => {
+test("enrollment uses one private signing key without writing per-sandbox files", async (t) => {
   const f = await fixture(t);
-  assert.match(f.credentials.token, /^[0-9a-f]{64}$/);
+  assert.match(f.credentials.token, /^sbx-alpha\.local\.[0-9a-f]{64}$/);
   assert.notEqual(f.credentials.token, f.second.token);
-  const file = join(f.state, `${alpha.id}.json`);
+  const file = join(f.state, "publisher.key");
+  assert.deepEqual(await readdir(f.state), ["publisher.key"]);
   assert.equal((await lstat(f.state)).mode & 0o777, 0o700);
   assert.equal((await lstat(file)).mode & 0o777, 0o600);
   assert.deepEqual(await Promise.all(Array.from({ length: 4 }, () => enroll(alpha.name, alpha.id, f))),
@@ -114,17 +115,32 @@ test("enrollment is private, stable under repeated enrollment, and rejects unsaf
   await assert.rejects(enroll("--help", alpha.id, f), /sandbox name and UUID/);
   await assert.rejects(enroll(alpha.name, beta.id, f), /replaced/);
   await chmod(file, 0o644);
-  assert.equal((await rpc(f, "list"))[0], 500);
+  assert.throws(() => createPublisher(f), /private/);
   await rm(file);
-  await symlink(`${beta.id}.json`, file);
+  await writeFile(join(f.state, "other.key"), "b".repeat(64), { mode: 0o600 });
+  await symlink("other.key", file);
   await assert.rejects(enroll(alpha.name, alpha.id, f));
-  assert.equal((await rpc(f, "list"))[0], 500);
+  assert.throws(() => createPublisher(f));
+});
+
+test("signed tokens survive a publisher restart but not a change of key", async (t) => {
+  const f = await fixture(t);
+  const http = await listen(t, createPublisher(f));
+  assert.deepEqual(await rpc({ ...f, http }, "list"), [200, []]);
+  await writeFile(join(f.state, "publisher.key"), "a".repeat(64));
+  const rotated = await listen(t, createPublisher(f));
+  assert.equal((await rpc({ ...f, http: rotated }, "list"))[0], 401);
+  const credentials = await enroll(alpha.name, alpha.id, f);
+  assert.deepEqual(await rpc({ http: rotated, credentials }, "list"), [200, []]);
 });
 
 test("RPC rejects absent/wrong/cross-sandbox credentials and hostile request arguments before invoking sbx", async (t) => {
   const f = await fixture(t);
   f.calls.length = 0;
-  for (const token of [null, "Bearer invalid", `bearer ${f.credentials.token}`, `Bearer ${f.second.token}`]) {
+  const forgedName = f.credentials.token.replace(alpha.name, beta.name);
+  const health = await fetch(`http://127.0.0.1:${f.http}/health/${"a".repeat(64)}`).then((res) => res.json());
+  for (const token of [null, "Bearer invalid", `bearer ${f.credentials.token}`, `Bearer ${f.second.token}`,
+    `Bearer ${forgedName}`, `Bearer ${alpha.name}.${health.proof}`]) {
     assert.equal((await rpc(f, "list", {}, { token }))[0], 401);
   }
   assert.equal((await rpc(f, "list", {}, { path: `/v1/${beta.id}/list` }))[0], 401);
@@ -252,7 +268,7 @@ test("exit rechecks the UUID after accepting the request and before removing a p
 
 test("health checks distinguish this publisher from an unrelated localhost listener", async (t) => {
   const f = await fixture(t);
-  const key = await readFile(join(f.state, "health.key"), "utf8");
+  const key = await readFile(join(f.state, "publisher.key"), "utf8");
   assert.deepEqual(await probe(key, f.http), { state: "ready", pid: process.pid });
   assert.deepEqual(await serviceStatus(f.state, f.http), { state: "ready", pid: process.pid });
   assert.deepEqual(await probe("a".repeat(64), f.http), { state: "other" });
@@ -265,17 +281,17 @@ test("health checks distinguish this publisher from an unrelated localhost liste
   assert.equal(received.authorization, undefined);
 });
 
-test("service status accepts an older listener but does not trust an unsigned or tampered PID", async (t) => {
+test("service status rejects an unsigned or tampered PID", async (t) => {
   const f = await fixture(t);
-  const key = Buffer.from(await readFile(join(f.state, "health.key"), "utf8"), "hex");
-  let pidFields = () => ({});
+  const key = Buffer.from(await readFile(join(f.state, "publisher.key"), "utf8"), "hex");
+  let proof;
   const port = await listen(t, createServer((req, res) => {
     const nonce = req.url.split("/").at(-1);
-    res.end(JSON.stringify({ proof: createHmac("sha256", key).update(nonce).digest("hex"), ...pidFields(nonce) }));
+    res.end(JSON.stringify({ pid: 1234, proof: proof?.(nonce) }));
   }));
-  assert.deepEqual(await serviceStatus(f.state, port), { state: "ready" });
-  pidFields = (nonce) => ({ pid: 1234, pidProof: createHmac("sha256", key).update(`pid:${nonce}:4321`).digest("hex") });
-  assert.deepEqual(await serviceStatus(f.state, port), { state: "ready" });
+  assert.deepEqual(await serviceStatus(f.state, port), { state: "other" });
+  proof = (nonce) => createHmac("sha256", key).update(`health:${nonce}:4321`).digest("hex");
+  assert.deepEqual(await serviceStatus(f.state, port), { state: "other" });
 });
 
 test("service status does not create state and treats an unverified listener as occupied", async (t) => {

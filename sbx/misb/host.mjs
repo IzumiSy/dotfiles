@@ -25,7 +25,7 @@ tmp=$(mktemp "$dir/.publisher.XXXXXXXX")
 trap 'rm -f -- "$tmp"' EXIT
 cat > "$tmp"
 jq -es --arg id "$1" 'length == 1 and (.[0] | .id == $id and
-  (.token | type == "string" and test("^[0-9a-f]{64}$")))' "$tmp" >/dev/null
+  (.token | type == "string" and test("^[A-Za-z0-9.-]{2,63}[.][0-9a-f]{64}$")))' "$tmp" >/dev/null
 chmod 600 "$tmp"
 mv -f -- "$tmp" "$dir/publisher.json"
 `;
@@ -123,6 +123,7 @@ async function up(args, { run, publisher, randomId }) {
   }
   const sessionRoot = realpathSync(hostPublisher.prepareState(join(hostPublisher.prepareState(), "pi-sessions")));
   if (sessionRoot.includes(":")) throw new Error("misb Pi session storage path must not contain colons.");
+  await publisher.ensure();
   // sbx executes this string via a shell. Only quote paths and fixed arguments, never the token.
   const copilot = ["env", `HOME=${home}`, `PATH=${process.env.PATH ?? ""}`, `PI_CODING_AGENT_DIR=${piDir}`,
     pi, ...piArgs].map(quote).join(" ");
@@ -146,7 +147,6 @@ async function up(args, { run, publisher, randomId }) {
     throw new Error("Cannot verify the writable Pi session mount.");
   }
   console.log(`Pi sessions: ${sessionDir}`);
-  await publisher.ensure();
   const enrollment = await publisher.enroll(name, info.id);
   run(sbx, ["exec", "-i", name, "sh", "-c", saveCredential, "sh", info.id], { input: JSON.stringify(enrollment) });
 
@@ -195,7 +195,7 @@ async function service(args, publisher) {
     },
     async status() {
       const { state, pid } = await publisher.serviceStatus();
-      console.log({ ready: pid === undefined ? "misb service is running." : `misb service is running (PID ${pid}).`,
+      console.log({ ready: `misb service is running (PID ${pid}).`,
         missing: "misb service is not running.",
         other: "The misb service port is occupied by a different or unresponsive service." }[state]);
       return state === "ready" ? 0 : 1;

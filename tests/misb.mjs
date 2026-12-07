@@ -10,7 +10,7 @@ import { hostCommands } from "../sbx/misb/host.mjs";
 
 const kit = fileURLToPath(new URL("../sbx", import.meta.url));
 const uuid = "9ed84422-15bb-491d-bdb8-8ebb3146d68d";
-const credential = { id: uuid, token: "1".repeat(64) };
+const credential = { id: uuid, token: `sbx-test.${"1".repeat(64)}` };
 const piSessions = "/home/agent/.pi/agent/sessions";
 const piToken = "tid=test;exp=9999999999;proxy-ep=proxy.business.githubcopilot.com;test-secret";
 const endpoint = "api.business.githubcopilot.com";
@@ -137,7 +137,6 @@ test("service start and status only operate on the host service", async (t) => {
 
   for (const [result, code, message] of [
     [{ state: "ready", pid: 1234 }, 0, /^misb service is running \(PID 1234\)\.$/],
-    [{ state: "ready" }, 0, /^misb service is running\.$/],
     [{ state: "missing" }, 1, /is not running/],
     [{ state: "other" }, 1, /occupied/],
   ]) {
@@ -169,8 +168,8 @@ test("up initializes the clone without attaching a terminal, then detaches, enro
   const mac = process.platform === "darwin";
   assert.deepEqual(f.keys().filter((key) => !key.startsWith("git ")), [
     "sbx ls", "pi", "publisher check", ...(mac ? ["publisher check"] : []),
-    "sbx secret github", "sbx secret pi-copilot", "sbx create", "sbx init",
-    "sbx detach", "sbx inspect", "publisher ensure", "publisher enroll", "sbx exec", "herdr list", "herdr add",
+    "publisher ensure", "sbx secret github", "sbx secret pi-copilot", "sbx create", "sbx init",
+    "sbx detach", "sbx inspect", "publisher enroll", "sbx exec", "herdr list", "herdr add",
   ]);
   assert.deepEqual(f.calls.filter(({ key }) => key === "publisher check").map(({ args }) => args[0]),
     mac ? [f.workspace, f.pictures] : [f.workspace]);
@@ -196,7 +195,7 @@ test("up initializes the clone without attaching a terminal, then detaches, enro
   const saved = join(guestDir, "publisher.json");
   assert.equal(save(options.input), 0);
   assert.equal(statSync(saved).mode & 0o777, 0o600);
-  assert.notEqual(save('{"token":"bad"}'), 0);
+  assert.notEqual(save(JSON.stringify({ id: uuid, token: "1".repeat(64) })), 0);
   assert.deepEqual(JSON.parse(readFileSync(saved, "utf8")), credential);
   assert.deepEqual(f.call("herdr add").args,
     ["machine", "add", `${name}.sbx`, "--label", "mixed-workspace-manual", "--remote-session", "default"]);
@@ -286,8 +285,8 @@ test("up rejects invalid IDs, unsupported checkouts, and invalid Copilot endpoin
 
 test("a failed initialization or enrollment does not register with Herdr", async (t) => {
   const f = fixture(t);
-  for (const stage of ["pi", "publisher check", "sbx secret github", "sbx secret pi-copilot", "sbx create", "sbx init",
-    "sbx detach", "sbx inspect", "publisher ensure", "publisher enroll", "sbx exec"]) {
+  for (const stage of ["pi", "publisher check", "publisher ensure", "sbx secret github", "sbx secret pi-copilot",
+    "sbx create", "sbx init", "sbx detach", "sbx inspect", "publisher enroll", "sbx exec"]) {
     f.calls.length = 0;
     f.settings.fail = stage;
     await assert.rejects(() => f.invoke("up", "failed"));
