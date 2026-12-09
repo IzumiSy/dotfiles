@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { scan } from "./port-listeners.mjs";
+import { listeningPorts, scan } from "./port-listeners.mjs";
 
 const credentialsPath = "/home/agent/.local/state/misb/publisher.json";
 const endpoint = "http://host.docker.internal:37641";
@@ -102,9 +102,20 @@ async function mapPort({ rpc, listeners, choose, ask, print }) {
 }
 
 async function useMapping(operation, prompt, verb, io) {
-  const { rpc, choose, ask, print } = io;
-  const rows = new Map((await rpc("list")).map((mapping) => [`${mapping.port}\t${urlFor(mapping)}`, mapping]));
+  const { rpc, choose, ask, print, listeningPorts } = io;
+  const apply = async ({ port, hostPort }) => {
+    const mapping = await rpc(operation, { port, hostPort });
+    print(`${verb}: sandbox:${port} → ${urlFor(mapping)}`);
+  };
+  const mappings = await rpc("list");
+  const ports = operation === "unmap" && mappings.length ? await listeningPorts() : null;
+  const rows = new Map();
+  for (const mapping of mappings) {
+    if (ports && !ports.has(mapping.port)) await apply(mapping);
+    else rows.set(`${mapping.port}\t${urlFor(mapping)}`, mapping);
+  }
   if (!rows.size) {
+    if (mappings.length) return 0;
     if (operation !== "open") throw new Error("No active loopback TCP mappings; run misb map first.");
     const answer = await ask("No active loopback TCP mappings. Run misb map? [y/N] ");
     if (answer === null) return 130;
@@ -113,9 +124,7 @@ async function useMapping(operation, prompt, verb, io) {
   const selected = await selectPort(choose, prompt, rows);
   if (selected === null) return 130;
 
-  const { port, hostPort } = selected;
-  const mapping = await rpc(operation, { port, hostPort });
-  print(`${verb}: sandbox:${port} → ${urlFor(mapping)}`);
+  await apply(selected);
   return 0;
 }
 
@@ -134,7 +143,7 @@ export function clientCommands(usage) {
   const commands = Object.fromEntries(Object.entries(sandboxCommands).map(([name, handler]) => [name, (args) => {
     if (args.length) throw new Error(usage);
     if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error("misb sandbox commands require an interactive terminal.");
-    return handler({ rpc: createRpc(), listeners: scan, choose: pick, ask, print: console.log });
+    return handler({ rpc: createRpc(), listeners: scan, listeningPorts, choose: pick, ask, print: console.log });
   }]));
   commands.loopback = async ([action, ...rest]) => {
     if (rest.length || (action !== "status" && action !== "start")) {

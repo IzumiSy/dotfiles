@@ -93,7 +93,7 @@ command remain untouched in their original UUID-named directories.
 | Command | Purpose |
 | --- | --- |
 | `misb map` | Select a reachable TCP listener, then enter a host port or leave it blank to reuse a mapping or let Docker assign one. |
-| `misb unmap` | Select and remove an active loopback TCP mapping for this Sandbox. |
+| `misb unmap` | Automatically remove mappings whose sandbox port has no TCP listener, then select a remaining mapping to remove. |
 | `misb open` | Select a mapping and open its HTTP URL in the host browser. With no mappings, type `y` to run `misb map` in place, or press Enter to skip. |
 | `misb exit` | Ask the host to unregister and stop this Sandbox, without deleting it. |
 | `misb loopback status` | Check the local relay: `0` if running, `1` if stopped, `2` if the check fails. |

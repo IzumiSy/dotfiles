@@ -36,12 +36,9 @@ function canConnect(host, port) {
   });
 }
 
-export async function scan(procRoot = "/proc", interfaces) {
-  const listeners = [];
-  const candidates = [];
+function* readTcpListeners(procRoot) {
   const tcp = readFileSync(join(procRoot, "net/tcp"), "utf8");
   const tcp6 = readOptional(join(procRoot, "net/tcp6"));
-  const mappedPrefix = Buffer.from("00000000000000000000ffff", "hex");
   for (const [table, ipv6] of [[tcp, false], [tcp6, true]]) {
     for (const line of table.split("\n").slice(1)) {
       const fields = line.trim().split(/\s+/);
@@ -50,17 +47,28 @@ export async function scan(procRoot = "/proc", interfaces) {
       if (hex.length !== (ipv6 ? 32 : 8) || !/^[\da-f]+$/i.test(hex) || !/^[\da-f]{4}$/i.test(portHex)) {
         throw new Error(`Invalid IPv${ipv6 ? 6 : 4} TCP listener address in /proc`);
       }
-      const bytes = Buffer.from(hex, "hex");
-      if (endianness() === "LE") {
-        for (let i = 0; i < bytes.length; i += 4) bytes.subarray(i, i + 4).reverse();
-      }
-      const port = parseInt(portHex, 16);
-      const inode = `socket:[${fields[9]}]`;
-      if (!ipv6) listeners.push({ port, address: [...bytes].join("."), inode });
-      else if (bytes.every((byte) => byte === 0)) candidates.push({ port, address: "::", inode });
-      else if (bytes.subarray(0, 12).equals(mappedPrefix)) {
-        candidates.push({ port, address: `::ffff:${[...bytes.subarray(12)].join(".")}`, inode });
-      }
+      yield { hex, port: parseInt(portHex, 16), inode: `socket:[${fields[9]}]` };
+    }
+  }
+}
+
+export function listeningPorts(procRoot = "/proc") {
+  return new Set([...readTcpListeners(procRoot)].map(({ port }) => port));
+}
+
+export async function scan(procRoot = "/proc", interfaces) {
+  const listeners = [];
+  const candidates = [];
+  const mappedPrefix = Buffer.from("00000000000000000000ffff", "hex");
+  for (const { hex, port, inode } of readTcpListeners(procRoot)) {
+    const bytes = Buffer.from(hex, "hex");
+    if (endianness() === "LE") {
+      for (let i = 0; i < bytes.length; i += 4) bytes.subarray(i, i + 4).reverse();
+    }
+    if (bytes.length === 4) listeners.push({ port, address: [...bytes].join("."), inode });
+    else if (bytes.every((byte) => byte === 0)) candidates.push({ port, address: "::", inode });
+    else if (bytes.subarray(0, 12).equals(mappedPrefix)) {
+      candidates.push({ port, address: `::ffff:${[...bytes.subarray(12)].join(".")}`, inode });
     }
   }
 

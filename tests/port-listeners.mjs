@@ -6,7 +6,7 @@ import { createServer } from "node:net";
 import { endianness, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { scan } from "../sbx/misb/port-listeners.mjs";
+import { listeningPorts, scan } from "../sbx/misb/port-listeners.mjs";
 
 const tmp = mkdtempSync(join(tmpdir(), "port-listeners-"));
 after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -54,6 +54,7 @@ test("scans IPv4 listeners, deduplicates owners and tolerates missing process fi
     { port: 65535, address: "192.168.1.5", process: "-", loopback: false },
   ];
   assert.deepEqual(await scan(root), expected);
+  assert.deepEqual(listeningPorts(root), new Set([3000, 5173, 8000, 65535]));
   processFiles(root, 107, "another\n", [10]);
   assert.deepEqual(await scan(root), [{ ...expected[0], process: "another" }, ...expected]);
 });
@@ -83,6 +84,7 @@ test("includes only tcp6 listeners reachable on the ingress IPv4 address", async
   // Use loopback as the fixture's ingress so the TCP checks work on macOS too.
   const interfaces = { eth0: [{ family: "IPv4", address: "127.0.0.1", internal: false }] };
   assert.deepEqual(await scan(root, interfaces), []);
+  assert.deepEqual(listeningPorts(root), new Set([dual, v6Only, mapped]));
   writeFileSync(join(root, "net/route"), "Iface Destination Gateway Flags RefCnt Use Metric Mask\n" +
     "eth0 00000000 0100000A 0003 0 0 100 00000000\n");
   const expected = [
@@ -123,8 +125,8 @@ test("runs as a file and through ESM stdin without importing project modules", (
   writeFileSync(join(shadow, "fs.js"), 'throw new Error("project fs.js imported");\n');
   const source = readFileSync(new URL("../sbx/misb/port-listeners.mjs", import.meta.url), "utf8");
   // Change only the default proc root so the CLI can be checked on macOS too.
-  assert.ok(source.includes('procRoot = "/proc"'));
-  const input = source.replace('procRoot = "/proc"', `procRoot = ${JSON.stringify(root)}`);
+  assert.ok(source.includes('scan(procRoot = "/proc"'));
+  const input = source.replace('scan(procRoot = "/proc"', `scan(procRoot = ${JSON.stringify(root)}`);
   const script = join(tmp, "scanner.mjs");
   writeFileSync(script, input);
   for (const args of [[script], ["--input-type=module", "-"]]) {

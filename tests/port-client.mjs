@@ -105,7 +105,7 @@ test("map never calls RPC for unavailable, forged, cancelled or malformed select
   }
 });
 
-test("open and unmap pass exactly the selected mapping; cancellation and stale selection do not mutate", async () => {
+test("open and unmap pass exactly the selected mapping; cancelling does not remove listening ports", async () => {
   for (const [command, prompt, verb] of [["open", "Open> ", "Opened"], ["unmap", "Unmap> ", "Unmapped"]]) {
     const handler = sandboxCommands[command];
     const calls = [];
@@ -115,7 +115,10 @@ test("open and unmap pass exactly the selected mapping; cancellation and stale s
       calls.push(args);
       return args[0] === "list" ? [mapping, second] : second;
     };
-    const opts = { rpc, print: (message) => messages.push(message), choose: (label, rows) => {
+    const opts = { rpc, listeningPorts: () => {
+      assert.equal(command, "unmap");
+      return new Set([3000]);
+    }, print: (message) => messages.push(message), choose: (label, rows) => {
       assert.equal(label, prompt);
       return rows[1];
     } };
@@ -128,6 +131,39 @@ test("open and unmap pass exactly the selected mapping; cancellation and stale s
     assert.deepEqual(calls, [["list"], ["list"]]);
   }
   await assert.rejects(sandboxCommands.unmap({ rpc: () => [] }), /No active loopback/);
+});
+
+test("unmap cleans all stale mappings before prompting and skips the picker if none remain", async () => {
+  const stale = [{ port: 4000, hostPort: 50000 }, { port: 4000, hostPort: 50001 }];
+  for (const remaining of [[mapping], []]) {
+    const calls = [];
+    const messages = [];
+    const status = await sandboxCommands.unmap({
+      rpc: (op, args) => {
+        calls.push([op, args]);
+        return op === "list" ? [...stale, ...remaining] : args;
+      },
+      listeningPorts: () => new Set(remaining.map(({ port }) => port)),
+      choose: (prompt, rows) => {
+        assert.ok(remaining.length, "picker must not open after removing all mappings");
+        assert.equal(prompt, "Unmap> ");
+        assert.deepEqual(rows, ["3000\thttp://127.0.0.1:49152/"]);
+        assert.equal(messages.length, stale.length);
+        return null;
+      },
+      print: (message) => messages.push(message),
+    });
+    assert.equal(status, remaining.length ? 130 : 0);
+    assert.deepEqual(calls, [["list", undefined], ...stale.map((item) => ["unmap", item])]);
+    assert.deepEqual(messages, stale.map(({ port, hostPort }) => `Unmapped: sandbox:${port} → http://127.0.0.1:${hostPort}/`));
+  }
+});
+
+test("unmap leaves mappings alone if listener detection fails", async () => {
+  await assert.rejects(sandboxCommands.unmap({
+    rpc: (op) => { assert.equal(op, "list"); return [mapping]; },
+    listeningPorts: () => { throw new Error("Cannot read TCP listeners"); },
+  }), /Cannot read TCP listeners/);
 });
 
 test("open without mappings offers to map and runs the normal map flow on confirmation", async () => {
