@@ -54,7 +54,7 @@ test("RPC refuses malformed credentials before running curl and sanitizes errors
 });
 
 test("RPC validates operations, returned ports, and mutation identity", () => {
-  for (const operation of ["constructor", "serve", ["map"]]) {
+  for (const operation of ["constructor", "serve", "loopback", ["map"]]) {
     assert.throws(() => mockedRpc(() => assert.fail("curl started"))(operation), /Unknown port-publisher operation/);
   }
   for (const item of [{ ...mapping, hostPort: 0 }, { ...mapping, port: "3000" },
@@ -186,7 +186,12 @@ test("installed CLI resolves the sandbox client without packaging host commands"
   const bin = join(dir, "misb");
   symlinkSync("cli.mjs", bin);
   const exec = (...args) => spawnSync(process.execPath, [bin, ...args], { encoding: "utf8" });
-  assert.equal(exec("--help").stdout.trim(), "Usage in a sandbox: misb map | unmap | open | exit");
+  assert.equal(exec("--help").stdout.trim(), "Usage in a sandbox: misb map | unmap | open | exit | loopback status/start");
+  for (const args of [[], ["restart"], ["status", "extra"]]) {
+    const result = exec("loopback", ...args);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Usage: misb loopback status \| start/);
+  }
   for (const command of ["serve", "service", "archive", "up", "client", "toString"]) assert.equal(exec(command).status, 1);
   for (const command of ["map", "unmap", "open", "exit"]) {
     const result = exec(command);

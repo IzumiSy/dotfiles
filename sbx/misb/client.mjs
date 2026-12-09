@@ -131,9 +131,19 @@ export const sandboxCommands = Object.freeze({
 });
 
 export function clientCommands(usage) {
-  return Object.fromEntries(Object.entries(sandboxCommands).map(([name, handler]) => [name, (args) => {
+  const commands = Object.fromEntries(Object.entries(sandboxCommands).map(([name, handler]) => [name, (args) => {
     if (args.length) throw new Error(usage);
     if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error("misb sandbox commands require an interactive terminal.");
     return handler({ rpc: createRpc(), listeners: scan, choose: pick, ask, print: console.log });
   }]));
+  commands.loopback = async ([action, ...rest]) => {
+    if (rest.length || (action !== "status" && action !== "start")) {
+      throw new Error("Usage: misb loopback status | start");
+    }
+    const { loopbackCommand } = await import("/opt/loopback-proxy.mjs").catch((error) => {
+      throw Object.assign(new Error(`Cannot load loopback-proxy: ${error.message}`), { exitCode: 2 });
+    });
+    return loopbackCommand(action);
+  };
+  return commands;
 }

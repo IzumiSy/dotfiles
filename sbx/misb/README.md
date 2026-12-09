@@ -96,10 +96,14 @@ command remain untouched in their original UUID-named directories.
 | `misb unmap` | Select and remove an active loopback TCP mapping for this Sandbox. |
 | `misb open` | Select a mapping and open its HTTP URL in the host browser. With no mappings, type `y` to run `misb map` in place, or press Enter to skip. |
 | `misb exit` | Ask the host to unregister and stop this Sandbox, without deleting it. |
+| `misb loopback status` | Check the local relay: `0` if running, `1` if stopped, `2` if the check fails. |
+| `misb loopback start` | Start the local relay in the background if stopped. Does not publish host ports. |
 
 Port commands only handle IPv4 loopback TCP mappings and HTTP URLs. If a
-localhost-only listener does not show up immediately, wait about a second for
-the Kit's relay or bind the service to `0.0.0.0` inside the Sandbox.
+localhost-only listener does not show up, run `misb loopback status`. If the
+relay is stopped, run `misb loopback start` and retry `misb map`. The relay logs
+to `~/loopback-proxy.log`. A running relay does not guarantee that a particular
+port is available.
 
 `misb exit` stops all processes in this Sandbox. Save your work first; the
 command reports that the host accepted the request, not that stopping has

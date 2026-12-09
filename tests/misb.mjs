@@ -120,7 +120,7 @@ test("host CLI does not expose the removed archive command or server commands", 
   const help = exec().stdout;
   assert.match(help, /misb up \[id\] \| down \| ls \[args\.\.\.\] \| prune \[args\.\.\.\] \| service start\/status/);
   for (const command of ["help", "-h", "--help"]) assert.equal(exec(command).stdout, help);
-  for (const command of ["serve", "client", "map", "unmap", "open", "exit", "archive", "constructor", "__proto__"]) {
+  for (const command of ["serve", "client", "map", "unmap", "open", "exit", "loopback", "archive", "constructor", "__proto__"]) {
     const result = exec(command);
     assert.equal(result.status, 1);
     assert.match(result.stderr, /Unknown host command/);

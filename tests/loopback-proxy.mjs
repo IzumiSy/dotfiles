@@ -7,7 +7,7 @@ import { endianness, networkInterfaces } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { bridgeTargets, createRelay, ingressAddress, parseListeners } from "../sbx/scripts/loopback-proxy.mjs";
+import { bridgeTargets, createRelay, ingressAddress, loopbackCommand, parseListeners } from "../sbx/scripts/loopback-proxy.mjs";
 
 const script = fileURLToPath(new URL("../sbx/scripts/loopback-proxy.mjs", import.meta.url));
 const header = "sl local_address rem_address st tx_queue tr retrnsmt uid timeout inode\n";
@@ -144,6 +144,8 @@ test("Linux daemon discovers listeners, handles restarts, locks and shutdown", {
     .some((listener) => listener.address === address && listener.port === port);
   await waitFor(hasRelay);
   assert.equal((await exchange(address, port, Buffer.from("hello"))).toString(), "hello");
+  assert.equal(await loopbackCommand("status"), 0);
+  assert.equal(await loopbackCommand("start"), 0);
   const duplicate = spawn(process.execPath, [script], { stdio: ["ignore", "pipe", "pipe"] });
   let duplicateOutput = "";
   duplicate.stdout.on("data", (chunk) => { duplicateOutput += chunk; });
@@ -164,4 +166,5 @@ test("Linux daemon discovers listeners, handles restarts, locks and shutdown", {
   daemon.kill("SIGTERM");
   assert.deepEqual(await exited, [0, null]);
   assert.equal(hasRelay(), false);
+  assert.equal(await loopbackCommand("status"), 1);
 });

@@ -1,7 +1,65 @@
-import { readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { closeSync, openSync, readFileSync } from "node:fs";
 import { createConnection, createServer, isIP } from "node:net";
-import { endianness, networkInterfaces } from "node:os";
-import { pathToFileURL } from "node:url";
+import { endianness, homedir, networkInterfaces } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const lockPath = "\0dotfiles-loopback-proxy";
+
+function isRunning() {
+  return new Promise((resolve, reject) => {
+    const socket = createConnection(lockPath);
+    socket.once("connect", () => { socket.destroy(); resolve(true); });
+    socket.once("error", (error) => {
+      if (["ECONNREFUSED", "ENOENT"].includes(error.code)) resolve(false);
+      else reject(error);
+    });
+    socket.setTimeout(500, () => socket.destroy(new Error("socket probe timed out")));
+  });
+}
+
+export async function loopbackCommand(action) {
+  try {
+    if (await isRunning()) {
+      console.log("loopback-proxy is running.");
+      return 0;
+    }
+  } catch (error) {
+    console.error(`Cannot check loopback-proxy: ${error.message}`);
+    return 2;
+  }
+  if (action === "status") {
+    console.log("loopback-proxy is not running. Run misb loopback start.");
+    return 1;
+  }
+
+  try {
+    const log = openSync(join(homedir(), "loopback-proxy.log"), "a", 0o600);
+    try {
+      const child = spawn(process.execPath, [fileURLToPath(import.meta.url)], {
+        detached: true, stdio: ["ignore", log, log],
+      });
+      await once(child, "spawn");
+      child.unref();
+    } finally {
+      closeSync(log);
+    }
+    for (let i = 0; i < 30; i++) {
+      if (await isRunning()) {
+        console.log("loopback-proxy is running.");
+        return 0;
+      }
+      await delay(100);
+    }
+    throw new Error("startup timed out");
+  } catch (error) {
+    console.error(`Cannot start loopback-proxy: ${error.message}. See ~/loopback-proxy.log.`);
+    return 2;
+  }
+}
 
 export function parseListeners(table) {
   return table.split("\n").slice(1).flatMap((line) => {
@@ -144,7 +202,7 @@ function main() {
       process.exitCode = 1;
     }
   });
-  lock.listen("\0dotfiles-loopback-proxy", () => {
+  lock.listen(lockPath, () => {
     process.on("SIGTERM", stop);
     process.on("SIGINT", stop);
     poll();
