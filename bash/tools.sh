@@ -13,9 +13,9 @@ fi
 alias tma="tmux attach -t \"$(pwd)\" || tmux new -s \"$(pwd)\""
 alias pco='git branch | peco | xargs git checkout'
 
-# Stop processes listening on a TCP port
+# Stop processes listening on a TCP port, except the sandbox's shared relay.
 function killport() {
-  local pids pid count=0 status=0
+  local pids pid files count=0 status=0
   if [[ $# != 1 || ! $1 =~ ^[0-9]{1,5}$ ]] ||
      (( 10#$1 < 1 || 10#$1 > 65535 )); then
     echo 'Usage: killport <port: 1-65535>' >&2
@@ -24,6 +24,16 @@ function killport() {
 
   pids=$(lsof -tiTCP:"$1" -sTCP:LISTEN) || return
   for pid in $pids; do
+    if ! files=$(lsof -nP -p "$pid" -Fn); then
+      printf 'Cannot inspect PID %s; skipping.\n' "$pid" >&2
+      status=1
+      continue
+    fi
+    # The abstract socket lock identifies the relay regardless of how it started.
+    if grep -Exq 'n@dotfiles-loopback-proxy( type=STREAM)?' <<< "$files"; then
+      printf 'Skipping loopback-proxy (PID %s).\n' "$pid" >&2
+      continue
+    fi
     if kill "$pid"; then
       ((count += 1))
     else
@@ -31,7 +41,8 @@ function killport() {
     fi
   done
   printf 'Sent SIGTERM to %d process(es) on port %s.\n' "$count" "$1"
-  return "$status"
+  (( status == 0 )) || return "$status"
+  (( count > 0 ))
 }
 
 # Run the last command set it as the last one in the command history
