@@ -65,10 +65,6 @@ hc machine add <sandbox-name>.sbx --name <machine-name> --install
 herdr-app do space.new --machine <machine-name> --folder <sandbox-checkout-path>
 ```
 
-When upgrading from the Herdr TUI integration, unregister any old TUI machine
-profiles separately and restart the host publisher. The new publisher removes
-`hc` registrations, not TUI profiles.
-
 `misb up` starts the shared host service as needed; `misb down` leaves it
 running. After a host restart, use `misb service start` to start it without
 creating another Sandbox. Before updating the publisher, stop the process

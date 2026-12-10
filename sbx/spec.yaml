@@ -23,7 +23,6 @@ build: |
   RUN --mount=type=tmpfs,target=/tmp bash -o pipefail -c \
       'curl -fsSL https://starship.rs/install.sh | sh -s -- --yes --version v1.27.0'
   COPY --from=ghcr.io/1broseidon/cymbal:v0.18.0 /usr/local/bin/cymbal /usr/local/bin/cymbal
-  COPY --chmod=0644 ssh/github-agent.conf /etc/ssh/ssh_config.d/10-sbx-github-agent.conf
 
   # Reuse Playwright's browser image on both Linux ARM64 and AMD64.
   COPY --from=mcr.microsoft.com/playwright:v1.64.1-noble /ms-playwright/chromium-* /opt/chromium/
