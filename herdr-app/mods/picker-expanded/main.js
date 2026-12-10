@@ -1,4 +1,4 @@
-// Go to an existing space. Quiet spaces are grouped under "earlier".
+// Go to an existing space in sidebar order.
 // j/k or ↑/↓ to move, Enter to go, / to search, Esc to go back.
 
 import { View, div, svg } from "gpui-kit";
@@ -45,16 +45,15 @@ export default class Picker extends View {
     this.input = InputState.new({ placeholder: "Search spaces or branches…" });
     this.input.on("change", (_e, cx) => {
       this.filter = this.input.value();
-      this.at = this.filter ? Math.max(0, this.rows().findIndex(r => r.kind === "space")) : 0;
+      this.at = 0;
       cx.notify();
     });
-    this.input.on("submit", (_e, cx) => this.go(this.rows()[this.at], cx));
+    this.input.on("submit", () => this.go(this.rows()[this.at]));
     this.searching = false;
     this.input.on("focus", (_e, cx) => { this.searching = true; cx.notify(); });
     this.input.on("blur", (_e, cx) => { this.searching = false; cx.notify(); });
     this.at = null;
     this.scroll = 0;
-    this.showEarlier = true;
     this.handle = cx.focus_handle();
     this.handle.focus();
     // Herdr's overlay binding closes on Esc before the raw key handler sees it.
@@ -73,29 +72,14 @@ export default class Picker extends View {
 
   rows() {
     const f = this.filter.toLowerCase();
-    const matches = spaces().filter(w => !f || [w.name, w.branch].join(" ").toLowerCase().includes(f));
-    const busy = matches.filter(w => w.status);
-    const quiet = matches.filter(w => !w.status);
-    busy.sort((a, b) => (b.status === "blocked") - (a.status === "blocked"));
-    const spaceRow = w => ({ kind: "space", w });
-    const out = busy.map(spaceRow);
-    if (quiet.length) {
-      out.push({ kind: "earlier", count: quiet.length });
-      if (this.showEarlier || f) out.push(...quiet.map(spaceRow));
-    }
-    return out;
+    // The sidebar writes its worktree grouping back to the space order.
+    return spaces().filter(w => !f || [w.name, w.branch].join(" ").toLowerCase().includes(f));
   }
 
-  go(r, cx) {
-    if (!r) return;
-    if (r.kind === "earlier") {
-      this.at = this.rows().findIndex(r => r.kind === "earlier");
-      this.showEarlier = !this.showEarlier;
-      cx.notify();
-      return;
-    }
+  go(w) {
+    if (!w) return;
     this.close();
-    run("space.select", { id: r.w.id });
+    run("space.select", { id: w.id });
   }
 
   glyph(t, st) {
@@ -107,67 +91,46 @@ export default class Picker extends View {
     const t = theme();
     const rows = this.rows();
     // Opens on the current space.
-    if (this.at === null) this.at = Math.max(0, rows.findIndex(r => r.w?.active));
+    if (this.at === null) this.at = Math.max(0, rows.findIndex(w => w.active));
     this.at = Math.max(0, Math.min(this.at, rows.length - 1));
     const sel = rows[this.at];
     // Keep the selected row in view as the user moves with the arrows.
-    const H = { earlier: 35, space: 32 };
-    const tops = [];
-    let y = 0;
-    rows.forEach((r) => { tops.push(y); y += H[r.kind] ?? 32; });
-    const total = y;
+    const rowHeight = 32;
+    const top = i => i * rowHeight;
+    const total = top(rows.length);
     const height = Math.min(320, this.listHeight ?? 320);
     const fixed = total > height;
     const maxScroll = Math.max(0, total - height);
     this.scroll = Math.max(0, Math.min(this.scroll, maxScroll));
-    const si = rows.indexOf(sel);
-    if (si >= 0) {
-      if (tops[si] < this.scroll) this.scroll = tops[si];
-      if (tops[si] + (H[sel.kind] ?? 32) > this.scroll + height) this.scroll = tops[si] + (H[sel.kind] ?? 32) - height;
+    if (sel) {
+      if (top(this.at) < this.scroll) this.scroll = top(this.at);
+      if (top(this.at + 1) > this.scroll + height) this.scroll = top(this.at + 1) - height;
     }
     const place = (el, i) =>
       fixed
-        ? el.absolute().left(0).right(0).top(tops[i] - this.scroll).bottom(height - (tops[i] + (H[rows[i].kind] ?? 32) - this.scroll))
+        ? el.absolute().left(0).right(0).top(top(i) - this.scroll).bottom(height - (top(i + 1) - this.scroll))
         : el;
-    const visible = (i) => !fixed || (tops[i] + (H[rows[i].kind] ?? 32) > this.scroll && tops[i] < this.scroll + height);
+    const visible = (i) => !fixed || (top(i + 1) > this.scroll && top(i) < this.scroll + height);
 
-    const row = (r) => {
-      if (r.kind === "earlier") {
-        return h_flex()
-          .id("pk-earlier")
-          .mt(6)
-          .px(10)
-          .py(6)
-          .border_t(1)
-          .border_color(t.border)
-          .text_size(12)
-          .text_color(t.dim)
-          .cursor_pointer()
-          .when(r === sel, (el) => el.bg(t.hover).text_color(t.foreground))
-          .hover((s) => s.bg(t.hover).text_color(t.foreground))
-          .on_click((_e, cx) => this.go(r, cx))
-          .child(`earlier: ${r.count} quiet space${r.count > 1 ? "s" : ""} ${this.showEarlier ? "▴" : "▾"}`);
-      }
-      const { w } = r;
-      return h_flex()
+    const row = (w) =>
+      h_flex()
         .id(`pk-${w.id}`)
         .mx(4)
         .px(10)
-        .h(32)
+        .h(rowHeight)
         .rounded(7)
         .gap(10)
         .items_center()
         .cursor_pointer()
-        .when(r === sel, (el) => el.bg(t.hover))
+        .when(w === sel, (el) => el.bg(t.hover))
         .hover((s) => s.bg(t.hover))
-        .on_click(() => this.go(r))
+        .on_click(() => this.go(w))
         .child(h_flex().size(18).flex_none().rounded(5).bg(spaceColor(t, w)).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(w.name)))
         .child(div().flex_1().truncate().text_color(t.foreground).when(w.active, (d) => d.font_semibold()).child(w.name))
         .when(Boolean(w.branch), (el) => el.child(div().max_w(180).truncate().text_size(11).text_color(t.dim).child(w.branch)))
         .when(w.status === "blocked", (el) => el.child(div().text_size(11).text_color(t.blocked).child("needs you")))
         .when(w.status === "done", (el) => el.child(div().text_size(11).text_color(t.done).child("finished")))
         .when(w.status === "working" || w.status === "idle", el => el.child(this.glyph(t, w.status)));
-    };
 
     return v_flex()
       .id("picker")
@@ -188,7 +151,7 @@ export default class Picker extends View {
         else if (!rows.length) return;
         else if (key === "down" || (normal && key === "j")) this.at = (this.at + 1) % rows.length;
         else if (key === "up" || (normal && key === "k")) this.at = (this.at + rows.length - 1) % rows.length;
-        else if (normal && key === "enter") this.go(sel, cx);
+        else if (normal && key === "enter") this.go(sel);
         else return;
         cx.stop_propagation();
         cx.notify();
@@ -214,8 +177,8 @@ export default class Picker extends View {
             el.overflow_hidden().on_scroll_wheel((e, cx) => {
               this.scroll = Math.max(0, Math.min(this.scroll - e.delta.y, maxScroll));
               // The selection follows the wheel, so the next frame doesn't scroll back to it.
-              while (this.at < rows.length - 1 && tops[this.at] < this.scroll) this.at++;
-              while (this.at > 0 && tops[this.at] + (H[rows[this.at].kind] ?? 32) > this.scroll + height) this.at--;
+              while (this.at < rows.length - 1 && top(this.at) < this.scroll) this.at++;
+              while (this.at > 0 && top(this.at + 1) > this.scroll + height) this.at--;
               cx.notify();
             }))
           .children(rows.map((r, i) => (visible(i) ? place(row(r), i) : null)).filter(Boolean)),
