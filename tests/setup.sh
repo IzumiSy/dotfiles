@@ -39,16 +39,42 @@ fi
 bash "$root/setup" uninstall _vimrc >/dev/null
 [[ $(< "$HOME/.vimrc") == 'local vimrc' ]]
 
-# Full install/uninstall preserves existing global Git configuration.
+# Herdr config follows the app's home override without replacing existing files.
+herdr_override="$tmp/custom Herdr home"
+mkdir -p "$herdr_override"
+printf 'local settings\n' > "$herdr_override/settings.json"
+if HERDR_APP_HOME="$herdr_override" bash "$root/setup" install herdr-app/settings.json >/dev/null 2> "$tmp/error"; then
+  echo 'setup unexpectedly overwrote Herdr settings' >&2
+  exit 1
+fi
+HERDR_APP_HOME="$herdr_override" bash "$root/setup" install herdr-app/keys.json >/dev/null
+[[ $(readlink "$herdr_override/keys.json") == "$root/herdr-app/keys.json" ]]
+[[ $(< "$herdr_override/settings.json") == 'local settings' ]]
+mkdir -p "$herdr_override/mods/picker-expanded"
+printf 'local mod\n' > "$herdr_override/mods/picker-expanded/main.js"
+if HERDR_APP_HOME="$herdr_override" bash "$root/setup" install herdr-app/mods/picker-expanded >/dev/null 2> "$tmp/error"; then
+  echo 'setup unexpectedly replaced an existing Herdr mod folder' >&2
+  exit 1
+fi
+[[ $(< "$herdr_override/mods/picker-expanded/main.js") == 'local mod' ]]
+
+# Full install/uninstall preserves global Git configuration and Herdr runtime state.
 export HOME="$tmp/full-home"
 mkdir "$HOME"
 printf '[core]\n\tcheckstat = minimal\n' > "$HOME/.gitconfig"
 cp "$HOME/.gitconfig" "$tmp/expected.gitconfig"
+herdr="$HOME/.config/herdr-app"
+mkdir -p "$herdr"
+printf 'local runtime state\n' > "$herdr/view.json"
 bash "$root/setup" >/dev/null
+for source in keys.json settings.json layouts/main-branches.json mods/picker-expanded mods/sheet-side-extended; do
+  [[ -e "$herdr/$source" && $(readlink "$herdr/$source") == "$root/herdr-app/$source" ]]
+done
 [[ $(readlink "$HOME/.local/bin/misb") == "$root/sbx/misb/cli.mjs" && -x "$HOME/.local/bin/misb" ]]
 cmp "$tmp/expected.gitconfig" "$HOME/.gitconfig"
 bash "$root/setup" uninstall >/dev/null
 [[ -z $(find "$HOME" -type l -print) ]]
+[[ $(< "$herdr/view.json") == 'local runtime state' ]]
 cmp "$tmp/expected.gitconfig" "$HOME/.gitconfig"
 
 printf 'setup file protection checks passed\n'

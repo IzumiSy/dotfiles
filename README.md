@@ -17,6 +17,22 @@
 
 `./setup` without arguments defaults to `install`. Without link arguments, all links are selected. Unknown link names fail before any changes are made.
 
+### Herdr Desktop
+
+`./setup install` links the settings, layout, and custom mod folders in
+`herdr-app/` into `~/.config/herdr-app/` (or the app's home selected by
+`HERDR_APP_HOME` or `XDG_CONFIG_HOME`). Mod folders are linked as a unit so
+relative imports work. Herdr's generated editor files inside those folders are
+ignored by Git; runtime state stays in the app's home.
+
+If switching an existing installation to links, quit Herdr Desktop and move the
+conflicting files and mod folders aside first; `setup` does not overwrite them.
+
+After starting Herdr Desktop, select `main-branches` in Settings → Look, or run
+`herdr-app do layout.switch --name main-branches`. Changes made in the app to
+linked settings are written back to the checkout. If edits in the checkout are
+not picked up automatically, restart the app.
+
 ## Sandbox
 
 With Herdr Desktop open, run `misb up [id]` from a main Git checkout or one of
