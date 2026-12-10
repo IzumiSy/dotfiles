@@ -5,9 +5,10 @@ For installation and everyday commands, see the [misb README](misb/README.md).
 
 ## Image and startup
 
-The Kit extends `docker.io/sbx/shell-docker-image:latest` with Herdr 0.9.5
-(Linux ARM64 and AMD64), Pi, pnpm, agent-browser, Chromium, nvm, Neovim,
-git-delta, tig, peco, fd, Starship, and Cymbal.
+The Kit extends `docker.io/sbx/shell-docker-image:latest` with Pi, pnpm,
+agent-browser, Chromium, nvm, Neovim, git-delta, tig, peco, fd, Starship, and
+Cymbal. `misb up` installs herdr-core (`hc`) over SSH as needed and opens a
+Herdr App Space in the sandbox checkout.
 
 [`entrypoint.sh`](scripts/entrypoint.sh) clones or updates `~/dotfiles` and links
 the shared configuration without replacing conflicting local files. `misb up`
@@ -50,8 +51,9 @@ IPv4 interface at the same port. This makes them visible to
 publish`; the relay does **not** publish a host port by itself. Relay logs are
 in `~/loopback-proxy.log` inside the sandbox.
 
-The Kit installs only the [`misb` entry point](misb/cli.mjs) and its
-[client modules](misb/client.mjs). It allows RPC to `localhost:37641`, which
+The Kit installs the [`misb` entry point](misb/cli.mjs), its
+[client modules](misb/client.mjs), and a [credential writer](misb/save-credential.mjs)
+that `misb up` calls over stdin. It allows RPC to `localhost:37641`, which
 `sbx` reaches from the sandbox via `host.docker.internal`. The
 [host server](misb/server.mjs) verifies each bearer token's HMAC, which binds it
 to the sandbox name and immutable ID, then checks the running sandbox before

@@ -23,7 +23,6 @@ build: |
   RUN --mount=type=tmpfs,target=/tmp bash -o pipefail -c \
       'curl -fsSL https://starship.rs/install.sh | sh -s -- --yes --version v1.27.0'
   COPY --from=ghcr.io/1broseidon/cymbal:v0.18.0 /usr/local/bin/cymbal /usr/local/bin/cymbal
-  COPY --chmod=0644 ssh/github-agent.conf /etc/ssh/ssh_config.d/10-sbx-github-agent.conf
 
   # Reuse Playwright's browser image on both Linux ARM64 and AMD64.
   COPY --from=mcr.microsoft.com/playwright:v1.64.1-noble /ms-playwright/chromium-* /opt/chromium/
@@ -58,26 +57,11 @@ build: |
       && nvm alias default lts/krypton \
       && nvm use default'
 
-  # Install at the path Herdr checks when adding a machine over SSH.
-  ARG TARGETARCH
-  RUN set -eu; \
-      version=0.9.5; \
-      case "$TARGETARCH" in \
-        arm64) arch=aarch64; sha256=17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c ;; \
-        amd64) arch=x86_64; sha256=14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d ;; \
-        *) echo "Unsupported Herdr architecture: $TARGETARCH" >&2; exit 1 ;; \
-      esac; \
-      bin=$(mktemp); \
-      curl -fsSL "https://github.com/herdrdev/herdr/releases/download/v${version}/herdr-linux-${arch}" -o "$bin"; \
-      printf '%s  %s\n' "$sha256" "$bin" | sha256sum -c -; \
-      mkdir -p /home/agent/.local/bin; \
-      install -m 0755 "$bin" /home/agent/.local/bin/herdr; \
-      rm "$bin"; \
-      test "$(/home/agent/.local/bin/herdr --version)" = "herdr $version"
+  # misb up installs herdr-core over SSH when the machine needs it.
   ENV PATH="/home/agent/.local/bin:$PATH"
 
-  # Install only the client side of misb, not the host controller or publisher.
-  COPY misb/client.mjs misb/port-listeners.mjs /usr/local/lib/misb/
+  # Install the guest side of misb, not the host controller or publisher.
+  COPY misb/client.mjs misb/port-listeners.mjs misb/save-credential.mjs /usr/local/lib/misb/
   COPY --chmod=0755 misb/cli.mjs /usr/local/lib/misb/cli.mjs
   USER root
   RUN ln -s /usr/local/lib/misb/cli.mjs /usr/local/bin/misb

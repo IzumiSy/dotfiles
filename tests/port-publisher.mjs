@@ -59,19 +59,19 @@ async function fixture(t) {
   };
   const credentials = await enroll(alpha.name, alpha.id, { state, run });
   const second = await enroll(beta.name, beta.id, { state, run });
-  const herdr = async (args) => {
+  const hc = async (args) => {
     machineCalls.push(args);
-    if (args[1] === "list") {
-      await controls.beforeHerdrList?.();
-      return JSON.stringify(machines);
+    if (args[1] === "ls") {
+      await controls.beforeMachineList?.();
+      return JSON.stringify({ machines });
     }
-    assert.deepEqual(args.slice(0, 2), ["machine", "remove"]);
-    const index = machines.findIndex(({ id }) => id === args[2]);
+    assert.deepEqual(args.slice(0, 3), ["machine", "rm", "--"]);
+    const index = machines.findIndex(({ name }) => name === args[3]);
     assert.notEqual(index, -1);
     machines.splice(index, 1);
     return "";
   };
-  const http = await listen(t, createPublisher({ state, run, herdr, open: async (url) => opens.push(url) }));
+  const http = await listen(t, createPublisher({ state, run, hc, open: async (url) => opens.push(url) }));
   return { state, http, run, calls, opens, ports, credentials, second, sandboxes, controls, machineCalls, machines };
 }
 
@@ -235,11 +235,11 @@ test("a sandbox cannot overlap its own RPCs but does not block a different sandb
 
 test("exit acknowledges first, then unregisters and stops only the enrolled sandbox", { timeout: 5000 }, async (t) => {
   const f = await fixture(t);
-  const own = { id: "1".repeat(32), target: `${alpha.name}.sbx` };
-  const other = { id: "2".repeat(32), target: `${beta.name}.sbx` };
+  const own = { name: "alpha", target: `${alpha.name}.sbx` };
+  const other = { name: "beta", target: `${beta.name}.sbx` };
   f.machines.push(own, other);
   let resume;
-  f.controls.beforeHerdrList = () => new Promise((resolve) => { resume = resolve; });
+  f.controls.beforeMachineList = () => new Promise((resolve) => { resume = resolve; });
   const stopped = new Promise((resolve) => { f.controls.onStop = resolve; });
   try {
     assert.deepEqual(await rpc(f, "exit"), [202, { accepted: true }]);
@@ -249,7 +249,7 @@ test("exit acknowledges first, then unregisters and stops only the enrolled sand
     resume?.();
   }
   assert.equal(await stopped, alpha.name);
-  assert.deepEqual(f.machineCalls, [["machine", "list", "--json"], ["machine", "remove", own.id]]);
+  assert.deepEqual(f.machineCalls, [["machine", "ls", "--json"], ["machine", "rm", "--", own.name]]);
   assert.deepEqual(f.machines, [other]);
   assert.deepEqual(mutations(f.calls), [["--no-input", "stop", alpha.name]]);
   assert.equal(f.sandboxes[beta.name].state, "running");
@@ -257,12 +257,12 @@ test("exit acknowledges first, then unregisters and stops only the enrolled sand
 
 test("exit rechecks the UUID after accepting the request and before removing a profile", { timeout: 3000 }, async (t) => {
   const f = await fixture(t);
-  f.machines.push({ id: "1".repeat(32), target: `${alpha.name}.sbx` });
-  f.controls.beforeHerdrList = () => { f.sandboxes[alpha.name].id = beta.id; };
+  f.machines.push({ name: "alpha", target: `${alpha.name}.sbx` });
+  f.controls.beforeMachineList = () => { f.sandboxes[alpha.name].id = beta.id; };
   const failed = new Promise((resolve) => t.mock.method(console, "error", resolve));
   assert.deepEqual(await rpc(f, "exit"), [202, { accepted: true }]);
   assert.match(await failed, /replaced/);
-  assert.deepEqual(f.machineCalls, [["machine", "list", "--json"]]);
+  assert.deepEqual(f.machineCalls, [["machine", "ls", "--json"]]);
   assert.deepEqual(mutations(f.calls), []);
 });
 

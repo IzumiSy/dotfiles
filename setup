@@ -10,6 +10,8 @@ TOOLS=(
   "curl"
 )
 
+HERDR_APP_DIR="${HERDR_APP_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/herdr-app}"
+
 # source:destination pairs for symlinks.
 LINKS=(
   "pi/settings.json:$HOME/.pi/agent/settings.json"
@@ -23,7 +25,12 @@ LINKS=(
   "sbx/misb/cli.mjs:$HOME/.local/bin/misb"
   "_starship.toml:$HOME/.starship.toml"
   "_alacritty.toml:$HOME/.alacritty.toml"
-  "herdr/config.toml:$HOME/.config/herdr/config.toml"
+  "herdr-app/keys.json:$HERDR_APP_DIR/keys.json"
+  "herdr-app/settings.json:$HERDR_APP_DIR/settings.json"
+  "herdr-app/layouts/main-branches.json:$HERDR_APP_DIR/layouts/main-branches.json"
+  # The mod loader rejects relative imports that resolve outside the mod root.
+  "herdr-app/mods/picker-expanded:$HERDR_APP_DIR/mods/picker-expanded"
+  "herdr-app/mods/sheet-side-extended:$HERDR_APP_DIR/mods/sheet-side-extended"
   "git/config:${XDG_CONFIG_HOME:-$HOME/.config}/git/config"
   "git/ignore:${XDG_CONFIG_HOME:-$HOME/.config}/git/ignore"
   "git/_tigrc:$HOME/.tigrc"
