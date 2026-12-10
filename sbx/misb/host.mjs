@@ -15,22 +15,6 @@ const piArgs = ["auth", "print-bearer-token", "--provider", "github-copilot", "-
 const withoutNewline = (text) => text.replace(/\n+$/, "");
 const quote = (arg) => `'${arg.replaceAll("'", "'\\''")}'`;
 
-// The token is passed via stdin and never appears in sbx's arguments.
-const saveCredential = `
-set -eu
-umask 077
-dir=/home/agent/.local/state/misb
-mkdir -p "$dir"
-chmod 700 "$dir"
-tmp=$(mktemp "$dir/.publisher.XXXXXXXX")
-trap 'rm -f -- "$tmp"' EXIT
-cat > "$tmp"
-jq -es --arg id "$1" 'length == 1 and (.[0] | .id == $id and
-  (.token | type == "string" and test("^[A-Za-z0-9.-]{2,63}[.][0-9a-f]{64}$")))' "$tmp" >/dev/null
-chmod 600 "$tmp"
-mv -f -- "$tmp" "$dir/publisher.json"
-`;
-
 function findTool(tool) {
   for (const dir of (process.env.PATH ?? "").split(delimiter).filter(isAbsolute)) {
     const path = join(dir, tool);
@@ -156,8 +140,14 @@ async function up(args, { run, publisher, randomId }) {
   if (typeof folder !== "string" || !isAbsolute(folder)) throw new Error("Cannot locate the Sandbox checkout.");
   console.log(`Pi sessions: ${sessionDir}`);
   const enrollment = await publisher.enroll(name, info.id);
-  run(sbx, ["exec", "-i", name, "sh", "-c", saveCredential, "sh", info.id], { input: JSON.stringify(enrollment) });
+  // Keep the token off the command line.
+  run(sbx, ["exec", "-i", "--user", "agent", name, "node", "/usr/local/lib/misb/save-credential.mjs", info.id],
+    { input: JSON.stringify(enrollment) });
 
+  await registerAndOpenSpace({ name, label, folder }, { hc, app, run });
+}
+
+async function registerAndOpenSpace({ name, label, folder }, { hc, app, run }) {
   const target = `${name}.sbx`;
   const machines = hostPublisher.parseMachineList(run(hc, ["machine", "ls", "--json"], { capture: true }));
   const existing = machines.find((m) => !m.via && m.target === target && (m.session == null || m.session === "default"));

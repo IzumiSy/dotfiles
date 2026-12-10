@@ -191,19 +191,8 @@ test("up initializes the clone, detaches, enrolls, then registers and opens a Sp
   assert.equal(f.call("sbx detach").options.quiet, true);
   assert.deepEqual(f.call("publisher enroll").args, [name, uuid]);
   const { args, options } = f.call("sbx exec");
-  assert.deepEqual(args.slice(0, 5), ["exec", "-i", name, "sh", "-c"]);
-  assert.deepEqual(args.slice(-2), ["sh", uuid]);
+  assert.deepEqual(args, ["exec", "-i", "--user", "agent", name, "node", "/usr/local/lib/misb/save-credential.mjs", uuid]);
   assert.deepEqual(JSON.parse(options.input), credential);
-  const guestDir = join(f.root, "guest");
-  const save = (input) => spawnSync("/bin/sh", ["-c", args[5].replace(
-    "dir=/home/agent/.local/state/misb", "dir=$MISB_TEST_GUEST_DIR"), "sh", uuid], {
-    env: { ...process.env, MISB_TEST_GUEST_DIR: guestDir }, input,
-  }).status;
-  const saved = join(guestDir, "publisher.json");
-  assert.equal(save(options.input), 0);
-  assert.equal(statSync(saved).mode & 0o777, 0o600);
-  assert.notEqual(save(JSON.stringify({ id: uuid, token: "1".repeat(64) })), 0);
-  assert.deepEqual(JSON.parse(readFileSync(saved, "utf8")), credential);
   assert.deepEqual(f.call("hc add").args,
     ["machine", "add", `${name}.sbx`, "--name", "mixed-workspace-manual", "--install"]);
   const [verb, command, payload] = f.call("app space.new").args;
@@ -218,6 +207,32 @@ test("up initializes the clone, detaches, enrolls, then registers and opens a Sp
   for (const { args = [] } of f.calls) {
     assert.doesNotMatch(JSON.stringify(args), new RegExp(`test-secret|${credential.token}`));
   }
+});
+
+test("guest credential script saves privately and rejects invalid input without replacing the file", (t) => {
+  fixture(t);
+  const script = fileURLToPath(new URL("../sbx/misb/save-credential.mjs", import.meta.url));
+  const save = (input, id = uuid) => spawnSync(process.execPath, [script, id], { input, encoding: "utf8" });
+  const dir = join(process.env.HOME, ".local", "state", "misb");
+  const saved = join(dir, "publisher.json");
+  assert.equal(save(JSON.stringify(credential)).status, 0);
+  assert.equal(statSync(dir).mode & 0o777, 0o700);
+  assert.equal(statSync(saved).mode & 0o777, 0o600);
+  for (const [input, id] of [
+    [`malformed ${credential.token}`, uuid],
+    [JSON.stringify({ ...credential, token: "1".repeat(64) }), uuid],
+    [JSON.stringify(credential), "00000000-0000-0000-0000-000000000000"],
+  ]) {
+    const result = save(input, id);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, "");
+    assert.equal(result.stderr, "Could not save the misb publisher credential.\n");
+    assert.deepEqual(JSON.parse(readFileSync(saved, "utf8")), credential);
+  }
+  const next = { ...credential, token: `sbx-test.${"2".repeat(64)}` };
+  assert.equal(save(JSON.stringify(next)).status, 0);
+  assert.deepEqual(JSON.parse(readFileSync(saved, "utf8")), next);
+  assert.deepEqual(readdirSync(dir), ["publisher.json"]);
 });
 
 test("up uses a fresh private host session directory even when a sandbox name is reused", async (t) => {

@@ -60,8 +60,8 @@ build: |
   # misb up installs herdr-core over SSH when the machine needs it.
   ENV PATH="/home/agent/.local/bin:$PATH"
 
-  # Install only the client side of misb, not the host controller or publisher.
-  COPY misb/client.mjs misb/port-listeners.mjs /usr/local/lib/misb/
+  # Install the guest side of misb, not the host controller or publisher.
+  COPY misb/client.mjs misb/port-listeners.mjs misb/save-credential.mjs /usr/local/lib/misb/
   COPY --chmod=0755 misb/cli.mjs /usr/local/lib/misb/cli.mjs
   USER root
   RUN ln -s /usr/local/lib/misb/cli.mjs /usr/local/bin/misb

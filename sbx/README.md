@@ -51,8 +51,9 @@ IPv4 interface at the same port. This makes them visible to
 publish`; the relay does **not** publish a host port by itself. Relay logs are
 in `~/loopback-proxy.log` inside the sandbox.
 
-The Kit installs only the [`misb` entry point](misb/cli.mjs) and its
-[client modules](misb/client.mjs). It allows RPC to `localhost:37641`, which
+The Kit installs the [`misb` entry point](misb/cli.mjs), its
+[client modules](misb/client.mjs), and a [credential writer](misb/save-credential.mjs)
+that `misb up` calls over stdin. It allows RPC to `localhost:37641`, which
 `sbx` reaches from the sandbox via `host.docker.internal`. The
 [host server](misb/server.mjs) verifies each bearer token's HMAC, which binds it
 to the sandbox name and immutable ID, then checks the running sandbox before
