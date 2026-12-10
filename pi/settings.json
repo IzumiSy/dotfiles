@@ -15,7 +15,7 @@
   "lastChangelogVersion": "1.9.0",
   "extensionChangelogVersions": {
     "{\"source\":\"npm:@wierdbytes/pi-peon\",\"scope\":\"user\"}": "0.2.0",
-    "{\"source\":\"npm:pi-agent-browser-native\",\"scope\":\"user\"}": "0.9.65"
+    "{\"source\":\"npm:pi-agent-browser-native\",\"scope\":\"user\"}": "0.9.67"
   },
   "notices": {
     "cacheMisses": true,
