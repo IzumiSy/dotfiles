@@ -19,10 +19,10 @@
 
 ## Sandbox
 
-Run `misb up [id]` from a main Git checkout or one of its subdirectories to
-start a Docker Sandbox and register it as a Herdr Machine. Open a pane on that
-Machine to run `pi`, or use `misb map`, `misb unmap`, and `misb open` from inside
-the sandbox. See the [misb usage guide](sbx/misb/README.md).
+With Herdr Desktop open, run `misb up [id]` from a main Git checkout or one of
+its subdirectories. It starts a Docker Sandbox, registers it with `hc`, and
+opens a Space in the sandbox checkout. Run `pi`, `misb map`, `misb unmap`, or
+`misb open` from there. See the [misb usage guide](sbx/misb/README.md).
 
 ## Tests
 

@@ -27,9 +27,9 @@ const runHostTool = async (tool, args) => (await native(tool, args, {
   env: hostEnv, cwd: homedir(), timeout: 8000, killSignal: "SIGKILL", maxBuffer: 256 * 1024,
 })).stdout;
 const runSbx = (args) => runHostTool("sbx", args);
-async function runHerdr(args) {
-  try { return await runHostTool("herdr", args); }
-  catch { throw new Error(`herdr machine ${args[1]} failed`); }
+async function runHc(args) {
+  try { return await runHostTool("hc", args); }
+  catch { throw new Error(`hc machine ${args[1]} failed`); }
 }
 const stateDir = () => join(isAbsolute(process.env.XDG_STATE_HOME ?? "")
   ? process.env.XDG_STATE_HOME : join(homedir(), ".local", "state"), "misb");
@@ -122,23 +122,22 @@ async function checkSandbox(run, { id, name }) {
 }
 
 export function parseMachineList(output) {
-  const machines = JSON.parse(output);
-  if (!Array.isArray(machines)) throw new Error("Invalid Herdr machine list.");
+  const machines = JSON.parse(output)?.machines;
+  if (!Array.isArray(machines) || machines.some((m) => typeof m?.name !== "string" ||
+      !/^[a-z0-9][a-z0-9._-]{0,31}$/.test(m.name) || typeof m.target !== "string")) {
+    throw new Error("Invalid hc machine list.");
+  }
   return machines;
 }
 
-export async function stopSandbox(name, { herdr, stop, verify = () => {} }) {
-  const profiles = parseMachineList(await herdr(["machine", "list", "--json"]))
-    .filter((machine) => machine?.target === `${name}.sbx`);
-  if (profiles.some(({ id }) => typeof id !== "string" || !/^[0-9a-f]{32}$/.test(id))) {
-    throw new Error("Invalid Herdr machine profile ID.");
-  }
-  for (const { id } of profiles) {
+export async function stopSandbox(name, { hc, stop, verify = () => {} }) {
+  const profiles = parseMachineList(await hc(["machine", "ls", "--json"]))
+    .filter((machine) => !machine.via && machine.target === `${name}.sbx`);
+  for (const { name } of profiles) {
     await verify();
-    await herdr(["machine", "remove", id]);
+    // shortcut: hc can only remove by name; use a stable ID if hc adds support.
+    await hc(["machine", "rm", "--", name]);
   }
-  // shortcut: Herdr 0.9.5 polls the catalog each second; use a disconnect acknowledgement if one becomes available.
-  if (profiles.length) await delay(1250);
   await verify();
   await stop();
 }
@@ -231,7 +230,7 @@ function reply(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
-export function createPublisher({ state = stateDir(), run = runSbx, herdr = runHerdr, open = openBrowser } = {}) {
+export function createPublisher({ state = stateDir(), run = runSbx, hc = runHc, open = openBrowser } = {}) {
   prepareState(state);
   const key = signingKey(state);
   const busy = new Set();
@@ -268,7 +267,7 @@ export function createPublisher({ state = stateDir(), run = runSbx, herdr = runH
           try {
             await finished(res, { cleanup: true });
             // Local sbx stop takes a name; recheck the UUID just before each mutation.
-            await stopSandbox(record.name, { herdr, verify, stop: () => sbx(run, ["--no-input", "stop", record.name]) });
+            await stopSandbox(record.name, { hc, verify, stop: () => sbx(run, ["--no-input", "stop", record.name]) });
           } catch (error) {
             console.error(`Could not stop sandbox ${record.name}: ${error.message}`);
           }

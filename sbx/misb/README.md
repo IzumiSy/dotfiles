@@ -1,13 +1,14 @@
 # misb
 
-`misb` manages Docker Sandboxes for Pi and Herdr. The host controller starts a
+`misb` manages Docker Sandboxes for Pi and Herdr App. The host controller starts a
 port publisher as needed; the Sandbox client asks it to publish ports or open
 URLs in the host browser. The Kit installs the shared CLI entry point and
 client modules, not the host controller or publisher.
 
 ## Host setup (once)
 
-Install Docker Sandboxes (`sbx`), Herdr, Node.js, `peco`, `gh`, Git, and Pi.
+Install Docker Sandboxes (`sbx`), Herdr App (`herdr-app`), herdr-core (`hc`),
+Node.js, `peco`, `gh`, Git, and Pi. Open Herdr App before running `misb up`.
 From the dotfiles checkout:
 
 ```bash
@@ -29,10 +30,10 @@ GitHub and Copilot credentials for their specified domains.
 
 | Command | Purpose |
 | --- | --- |
-| `misb up [id]` | Create and initialize a private Sandbox clone, start it detached, and register it in Herdr. |
-| `misb down` | Select a running Sandbox with `peco`, remove its Herdr Machine registrations, and stop it without deleting the Sandbox. The internal Kit builder is excluded. |
+| `misb up [id]` | Create and initialize a private Sandbox clone, register it with `hc`, and open a Herdr App Space in the checkout. |
+| `misb down` | Select a running Sandbox with `peco`, remove its `hc` Machine registrations, and stop it without deleting the Sandbox. The internal Kit builder is excluded. |
 | `misb ls [args...]` | Pass arguments directly to `sbx ls`. |
-| `misb prune [args...]` | Pass arguments directly to `sbx prune`; saved Herdr Machine profiles are not removed. |
+| `misb prune [args...]` | Pass arguments directly to `sbx prune`; saved `hc` Machine registrations are not removed. |
 | `misb service start` | Start the host service if it isn't already running, without starting or creating a Sandbox. |
 | `misb service status` | Check whether the host service is running, stopped, or unreachable on an occupied port. Show the PID when verified; exit with status 0 only when verified running. |
 
@@ -41,8 +42,8 @@ not support linked worktrees and does not fall back to a read/write host mount.
 Each invocation creates a separate Sandbox. Omit the ID to get a new six-digit
 hex ID, or pass a task name, such as `misb up docs`. An existing Sandbox with
 the same ID in this checkout, even a stopped one, is an error. The full name
-printed at startup is `sbx-<repository>-<path hash>-<id>`; Herdr normally shows
-`<repository>-<id>`.
+printed at startup is `sbx-<repository>-<path hash>-<id>`; the new Space is
+named `<repository>-<id>`.
 
 On macOS, `misb up` also mounts the entire host `~/Pictures` directory read-only
 at the same absolute path inside each new Sandbox (for example,
@@ -52,15 +53,21 @@ The Sandbox can read everything there but cannot edit or delete host files.
 The host directory must exist and must not be a symlink. Existing Sandbox mounts
 are unchanged.
 
-Open a Herdr workspace on that Machine and run `pi` in a pane. `misb down`
-removes profiles targeting `<sandbox-name>.sbx` before stopping, so Herdr does
-not wake the Sandbox by reconnecting. To resume the same Sandbox and register
-it again:
+The Space opens a shell in the clone. Run `pi` there when ready. If the
+Sandbox registers but the Space does not open, use `+` next to the Machine in
+Herdr App's sidebar. `misb down` removes `hc` registrations targeting
+`<sandbox-name>.sbx` before stopping, so `hc` does not reconnect. To resume the
+same Sandbox and register it again:
 
 ```bash
 sbx run -d --name <sandbox-name>
-herdr machine add <sandbox-name>.sbx --remote-session default
+hc machine add <sandbox-name>.sbx --name <machine-name> --install
+herdr-app do space.new --machine <machine-name> --folder <sandbox-checkout-path>
 ```
+
+When upgrading from the Herdr TUI integration, unregister any old TUI machine
+profiles separately and restart the host publisher. The new publisher removes
+`hc` registrations, not TUI profiles.
 
 `misb up` starts the shared host service as needed; `misb down` leaves it
 running. After a host restart, use `misb service start` to start it without

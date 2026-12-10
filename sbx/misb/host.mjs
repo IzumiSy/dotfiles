@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { accessSync, constants, lstatSync, mkdtempSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, isAbsolute, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import * as hostPublisher from "./server.mjs";
 
@@ -43,7 +44,7 @@ function findTool(tool) {
   throw new Error(`misb requires ${tool} on the host PATH.`);
 }
 
-function runCommand(program, args, { capture, quiet, silent, input, env } = {}) {
+function runCommand(program, args, { capture, captureFailure, quiet, silent, input, env } = {}) {
   const result = spawnSync(program, args, {
     encoding: "utf8", env, input,
     stdio: [input === undefined ? "inherit" : "pipe", capture ? "pipe" : quiet ? "ignore" : "inherit",
@@ -52,7 +53,9 @@ function runCommand(program, args, { capture, quiet, silent, input, env } = {}) 
   if (result.error) throw new Error(`Could not run ${basename(program)}: ${result.error.code ?? "spawn failed"}`);
   if (result.status !== 0) {
     if (result.status === null) throw new Error(`${basename(program)} was interrupted by ${result.signal}.`);
-    throw Object.assign(new Error(), { exitCode: result.status });
+    const error = Object.assign(new Error(), { exitCode: result.status });
+    if (captureFailure) error.stdout = result.stdout;
+    throw error;
   }
   return result.stdout ?? "";
 }
@@ -64,7 +67,8 @@ async function up(args, { run, publisher, randomId }) {
   }
   const git = findTool("git");
   const sbx = findTool("sbx");
-  const herdr = findTool("herdr");
+  const hc = findTool("hc");
+  const app = findTool("herdr-app");
   const gitPath = (...flags) => withoutNewline(run(git, ["rev-parse", ...flags], { capture: true, silent: true }));
   let workspace;
   try { workspace = gitPath("--show-toplevel"); }
@@ -94,6 +98,8 @@ async function up(args, { run, publisher, randomId }) {
     if (id !== undefined) throw new Error(`Sandbox ${name} already exists; choose a different ID.`);
   }
   if (names.has(name)) throw new Error("Could not find an unused sandbox ID.");
+  try { run(app, ["status"], { capture: true }); }
+  catch { throw new Error("Open Herdr App before running misb up."); }
   console.log(`Creating sandbox ${label} (${name}).`);
 
   const pi = findTool("pi");
@@ -146,17 +152,43 @@ async function up(args, { run, publisher, randomId }) {
     mount?.host_path === sessionDir && mount.container_target === piSessions && mount.read_only !== true)) {
     throw new Error("Cannot verify the writable Pi session mount.");
   }
+  const folder = info.effective_working_dir;
+  if (typeof folder !== "string" || !isAbsolute(folder)) throw new Error("Cannot locate the Sandbox checkout.");
   console.log(`Pi sessions: ${sessionDir}`);
   const enrollment = await publisher.enroll(name, info.id);
   run(sbx, ["exec", "-i", name, "sh", "-c", saveCredential, "sh", info.id], { input: JSON.stringify(enrollment) });
 
   const target = `${name}.sbx`;
-  const machines = hostPublisher.parseMachineList(run(herdr, ["machine", "list", "--json"], { capture: true }));
-  if (machines.some((machine) => machine?.target === target && machine.session === "default")) {
-    console.log(`Sandbox ${name} is already registered with Herdr.`);
-  } else {
-    if (machines.some((machine) => machine?.label === label)) label = name;
-    run(herdr, ["machine", "add", target, "--label", label, "--remote-session", "default"]);
+  const machines = hostPublisher.parseMachineList(run(hc, ["machine", "ls", "--json"], { capture: true }));
+  const existing = machines.find((m) => !m.via && m.target === target && (m.session == null || m.session === "default"));
+  if (existing?.temporary) throw new Error(`Machine ${existing.name} is temporary and cannot open a Herdr App Space. Forget it before registering ${target} again.`);
+  // hc limits machine names to 32 characters; keep the Space's full display name.
+  const machine = existing?.name ?? (label.length > 32 || machines.some((m) => m.name === label)
+    ? `${label.slice(0, 19)}-${createHash("sha256").update(name).digest("hex").slice(0, 12)}` : label);
+  if (!existing) run(hc, ["machine", "add", target, "--name", machine, "--install"]);
+  await openSpace(app, { name: label, machine, folder }, run);
+}
+
+async function openSpace(app, { name, machine, folder }, run) {
+  const args = ["do", "space.new", JSON.stringify({ name, machine, folder })];
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const reply = JSON.parse(run(app, args, { capture: true, captureFailure: true }));
+      if (typeof reply?.space !== "string" || !reply.space) throw new Error("Herdr App did not return a Space ID.");
+      console.log(`Opened Herdr App Space ${name} on ${machine}.`);
+      return;
+    } catch (error) {
+      let detail;
+      try { detail = JSON.parse(error.stdout)?.error; } catch { /* no App reply */ }
+      // Only retry rejections before spawning, not timeouts or ambiguous replies.
+      if (attempt < 19 && (detail === `Herdr has no machine called ${machine}. See hc machine ls; machines added with --temp stay out of Herdr.` ||
+          detail === "This machine's layout is unavailable. Try again when it reconnects.")) {
+        await delay(250);
+        continue;
+      }
+      throw Object.assign(new Error(`Sandbox is running on ${machine}, but its Space did not open (${detail || error.message || "no Herdr App reply"}). Open it from Spaces in Herdr App.`),
+        { exitCode: error.exitCode });
+    }
   }
 }
 
@@ -179,9 +211,9 @@ async function down(args, run) {
   }
   if (!selected) return 130;
   if (!names.includes(selected)) throw new Error("Select exactly one running sandbox.");
-  const herdr = findTool("herdr");
+  const hc = findTool("hc");
   await hostPublisher.stopSandbox(selected, {
-    herdr: (args) => run(herdr, args, { capture: args[1] === "list" }),
+    hc: (args) => run(hc, args, { capture: args[1] === "ls" }),
     stop: () => run(sbx, ["stop", selected]),
   });
 }

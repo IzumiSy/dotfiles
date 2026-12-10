@@ -12,6 +12,7 @@ const kit = fileURLToPath(new URL("../sbx", import.meta.url));
 const uuid = "9ed84422-15bb-491d-bdb8-8ebb3146d68d";
 const credential = { id: uuid, token: `sbx-test.${"1".repeat(64)}` };
 const piSessions = "/home/agent/.pi/agent/sessions";
+const checkout = "/guest/Mixed Workspace";
 const piToken = "tid=test;exp=9999999999;proxy-ep=proxy.business.githubcopilot.com;test-secret";
 const endpoint = "api.business.githubcopilot.com";
 const piArgs = ["auth", "print-bearer-token", "--provider", "github-copilot", "--min-expiry", "5m"];
@@ -46,7 +47,7 @@ function fixture(t) {
   const piDir = join(root, "Pi's config with spaces");
   process.env.PI_CODING_AGENT_DIR = piDir;
   process.env.XDG_STATE_HOME = join(root, "state");
-  for (const program of ["sbx", "herdr", "git", "peco"]) {
+  for (const program of ["sbx", "hc", "herdr-app", "git", "peco"]) {
     writeFileSync(join(bin, program), "#!/bin/sh\nexit 98\n", { mode: 0o700 });
   }
   const pi = join(bin, "pi");
@@ -69,7 +70,8 @@ printf '%s\\n' "$PI_CODING_AGENT_DIR" '${piToken}'
       tool === "sbx" && command === "exec" && sub === "--no-progress" ? "sbx init" :
         tool === "sbx" && command === "run" && sub === "-d" ? "sbx detach" :
           tool === "sbx" && command === "secret" ? `sbx secret ${args[2]}` :
-          tool === "herdr" ? `herdr ${sub}` : tool === "sbx" ? `sbx ${command}` : tool;
+          tool === "hc" ? `hc ${sub}` : tool === "herdr-app" ? `app ${sub ?? command}` :
+            tool === "sbx" ? `sbx ${command}` : tool;
     record(key, args, options);
     switch (key) {
       case "git --show-toplevel":
@@ -88,13 +90,18 @@ printf '%s\\n' "$PI_CODING_AGENT_DIR" '${piToken}'
         sessionDir = args.find((arg) => arg.endsWith(`:${piSessions}`))?.split(":")[0];
         return "";
       case "sbx inspect": return JSON.stringify({ id: uuid, name, kits: [settings.inspectKit ?? kit],
+        effective_working_dir: settings.checkout ?? checkout,
         host_mounts: [{ host_path: sessionDir, container_target: piSessions, read_only: settings.readOnlySessions ?? false }] });
-      case "herdr list": return JSON.stringify(settings.machineList);
+      case "hc ls": return JSON.stringify({ machines: settings.machineList });
+      case "app status": return '{"layout":"main"}';
+      case "app space.new":
+        if (settings.appErrors?.length) throw Object.assign(exited(1), { stdout: JSON.stringify({ error: settings.appErrors.shift() }) });
+        return '{"space":"remote/sp1"}';
       case "peco":
         if (settings.cancel) throw exited(1);
         return `${settings.choice}\n`;
       case "sbx secret github": case "sbx secret pi-copilot": case "sbx init": case "sbx detach":
-      case "sbx exec": case "sbx stop": case "sbx prune": case "herdr add": case "herdr remove": return "";
+      case "sbx exec": case "sbx stop": case "sbx prune": case "hc add": case "hc rm": return "";
       default: assert.fail(`Unexpected command: ${tool} ${args.join(" ")}`);
     }
   }
@@ -161,15 +168,15 @@ async function status(promise) {
   catch (error) { return error.exitCode ?? 1; }
 }
 
-test("up initializes the clone without attaching a terminal, then detaches, enrolls, and registers", async (t) => {
+test("up initializes the clone, detaches, enrolls, then registers and opens a Space in the checkout", async (t) => {
   const f = fixture(t);
   await f.invoke("up", "manual");
   const name = sandboxName(f.workspace, "manual");
   const mac = process.platform === "darwin";
   assert.deepEqual(f.keys().filter((key) => !key.startsWith("git ")), [
-    "sbx ls", "pi", "publisher check", ...(mac ? ["publisher check"] : []),
+    "sbx ls", "app status", "pi", "publisher check", ...(mac ? ["publisher check"] : []),
     "publisher ensure", "sbx secret github", "sbx secret pi-copilot", "sbx create", "sbx init",
-    "sbx detach", "sbx inspect", "publisher enroll", "sbx exec", "herdr list", "herdr add",
+    "sbx detach", "sbx inspect", "publisher enroll", "sbx exec", "hc ls", "hc add", "app space.new",
   ]);
   assert.deepEqual(f.calls.filter(({ key }) => key === "publisher check").map(({ args }) => args[0]),
     mac ? [f.workspace, f.pictures] : [f.workspace]);
@@ -197,8 +204,11 @@ test("up initializes the clone without attaching a terminal, then detaches, enro
   assert.equal(statSync(saved).mode & 0o777, 0o600);
   assert.notEqual(save(JSON.stringify({ id: uuid, token: "1".repeat(64) })), 0);
   assert.deepEqual(JSON.parse(readFileSync(saved, "utf8")), credential);
-  assert.deepEqual(f.call("herdr add").args,
-    ["machine", "add", `${name}.sbx`, "--label", "mixed-workspace-manual", "--remote-session", "default"]);
+  assert.deepEqual(f.call("hc add").args,
+    ["machine", "add", `${name}.sbx`, "--name", "mixed-workspace-manual", "--install"]);
+  const [verb, command, payload] = f.call("app space.new").args;
+  assert.deepEqual([verb, command], ["do", "space.new"]);
+  assert.deepEqual(JSON.parse(payload), { name: "mixed-workspace-manual", machine: "mixed-workspace-manual", folder: checkout });
 
   const gitHub = f.call("sbx secret github").args;
   assert.equal(gitHub[gitHub.indexOf("--command") + 1], "gh auth token");
@@ -238,7 +248,7 @@ test("up on macOS refuses a missing or symlinked Pictures directory before regis
   assert.equal(f.call("sbx create"), undefined);
 });
 
-test("up retries occupied generated IDs; explicit IDs are not reused; Herdr labels are collision-safe", async (t) => {
+test("up retries occupied generated IDs and uses an available hc machine name", async (t) => {
   const f = fixture(t);
   const existing = sandboxName(f.workspace, "a7f3c2");
   f.settings.inventory = [{ name: existing, status: "stopped" }];
@@ -246,16 +256,27 @@ test("up retries occupied generated IDs; explicit IDs are not reused; Herdr labe
   assert.equal(f.call("sbx create"), undefined);
 
   f.settings.ids = ["a7f3c2", "91cd04"];
-  f.settings.machineList = [{ label: "mixed-workspace-91cd04", target: "other.sbx", session: "default" }];
+  const label = "mixed-workspace-91cd04";
+  f.settings.machineList = [{ name: label, target: "other.sbx" }];
   const chosen = sandboxName(f.workspace, "91cd04");
   await f.invoke("up");
   assert.equal(f.call("sbx create").args[3], chosen);
-  assert.equal(f.call("herdr add").args[4], chosen);
+  const machine = f.call("hc add").args[4];
+  assert.notEqual(machine, label);
+  assert.match(machine, /^[a-z0-9][a-z0-9-]{0,31}$/);
+  assert.equal(JSON.parse(f.call("app space.new").args[2]).machine, machine);
 
   f.calls.length = 0;
-  f.settings.machineList = [{ target: `${chosen}.sbx`, session: "default" }];
+  f.settings.machineList = [{ name: "already-registered", target: `${chosen}.sbx` }];
   await f.invoke("up", "91cd04");
-  assert.equal(f.call("herdr add"), undefined);
+  assert.equal(f.call("hc add"), undefined);
+  assert.equal(JSON.parse(f.call("app space.new").args[2]).machine, "already-registered");
+
+  f.calls.length = 0;
+  await f.invoke("up", "twenty-character-id1");
+  const longName = JSON.parse(f.call("app space.new").args[2]);
+  assert.equal(longName.name, "mixed-workspace-twenty-character-id1");
+  assert.match(longName.machine, /^[a-z0-9][a-z0-9-]{0,31}$/);
 });
 
 test("up rejects invalid IDs, unsupported checkouts, and invalid Copilot endpoints before secret registration", async (t) => {
@@ -283,7 +304,7 @@ test("up rejects invalid IDs, unsupported checkouts, and invalid Copilot endpoin
   assert.ok(f.call("sbx create").args.includes("copilot_host=api.githubcopilot.com"));
 });
 
-test("a failed initialization or enrollment does not register with Herdr", async (t) => {
+test("a failed initialization or enrollment does not register with hc", async (t) => {
   const f = fixture(t);
   for (const stage of ["pi", "publisher check", "publisher ensure", "sbx secret github", "sbx secret pi-copilot",
     "sbx create", "sbx init", "sbx detach", "sbx inspect", "publisher enroll", "sbx exec"]) {
@@ -291,7 +312,7 @@ test("a failed initialization or enrollment does not register with Herdr", async
     f.settings.fail = stage;
     await assert.rejects(() => f.invoke("up", "failed"));
     assert.equal(f.keys().at(-1), stage);
-    assert.equal(f.call("herdr list"), undefined);
+    assert.equal(f.call("hc ls"), undefined);
   }
   delete f.settings.fail;
   f.calls.length = 0;
@@ -302,39 +323,65 @@ test("a failed initialization or enrollment does not register with Herdr", async
   f.settings.readOnlySessions = true;
   await assert.rejects(() => f.invoke("up", "read-only"), /Cannot verify the writable Pi session mount/);
   assert.equal(f.call("publisher enroll"), undefined);
+
+  f.calls.length = 0;
+  delete f.settings.readOnlySessions;
+  f.settings.checkout = "relative/path";
+  await assert.rejects(() => f.invoke("up", "bad-checkout"), /Cannot locate the Sandbox checkout/);
+  assert.equal(f.call("hc add"), undefined);
+});
+
+test("up checks that the app is open and retries only if its machine layout is not ready", async (t) => {
+  const f = fixture(t);
+  f.settings.fail = "app status";
+  await assert.rejects(() => f.invoke("up"), /Open Herdr App/);
+  assert.equal(f.call("sbx create"), undefined);
+  delete f.settings.fail;
+  f.settings.appErrors = ["This machine's layout is unavailable. Try again when it reconnects."];
+  await f.invoke("up", "ready");
+  assert.equal(f.keys().filter(key => key === "app space.new").length, 2);
+  assert.equal(f.keys().filter(key => key === "hc add").length, 1);
+
+  f.calls.length = 0;
+  f.settings.appErrors = ["Folder not found"];
+  await assert.rejects(() => f.invoke("up", "bad-folder"), /Sandbox is running.*Folder not found/);
+  assert.equal(f.keys().filter(key => key === "app space.new").length, 1);
+  assert.equal(f.call("sbx stop"), undefined);
+
+  f.calls.length = 0;
+  f.settings.fail = "hc add";
+  assert.equal(await status(f.invoke("up", "bad-machine")), 29);
+  assert.equal(f.call("app space.new"), undefined);
 });
 
 test("down removes profiles for the selected Sandbox before stopping it", async (t) => {
   const f = fixture(t);
   f.settings.inventory = [{ name: "two", status: "running" }];
-  const primary = "1".repeat(32);
-  const extra = "2".repeat(32);
   f.settings.machineList = [
-    { id: "0".repeat(32), target: "one.sbx", label: "two" },
-    { id: primary, target: "two.sbx", session: "default" },
-    { id: extra, target: "two.sbx", session: "other" },
+    { name: "two", target: "one.sbx" },
+    { name: "two-primary", target: "two.sbx" },
+    { name: "two-extra", target: "two.sbx", session: "other" },
+    { name: "not-ssh", target: "two.sbx", via: true },
   ];
-  const done = f.invoke("down");
-  await new Promise(setImmediate);
-  assert.deepEqual(f.keys(), ["sbx ls", "peco", "herdr list", "herdr remove", "herdr remove"]);
-  await done;
+  await f.invoke("down");
+  assert.deepEqual(f.keys(), ["sbx ls", "peco", "hc ls", "hc rm", "hc rm", "sbx stop"]);
   assert.deepEqual(f.calls.slice(3).map(({ args }) => args), [
-    ["machine", "remove", primary], ["machine", "remove", extra], ["stop", "two"],
+    ["machine", "rm", "--", "two-primary"], ["machine", "rm", "--", "two-extra"], ["stop", "two"],
   ]);
 });
 
-test("down does not stop if Herdr removal fails or the matching profile ID is invalid", async (t) => {
+test("down does not stop if hc removal fails or a profile name is invalid", async (t) => {
   const f = fixture(t);
   f.settings.inventory = [{ name: "two", status: "running" }];
-  f.settings.machineList = [{ id: "--help", target: "two.sbx" }];
-  await assert.rejects(() => f.invoke("down"), /Invalid Herdr machine profile ID/);
-  assert.deepEqual(f.keys(), ["sbx ls", "peco", "herdr list"]);
+  f.settings.machineList = [{ name: "--help", target: "two.sbx" }];
+  await assert.rejects(() => f.invoke("down"), /Invalid hc machine list/);
+  assert.deepEqual(f.keys(), ["sbx ls", "peco", "hc ls"]);
 
   f.calls.length = 0;
-  f.settings.machineList[0].id = "1".repeat(32);
-  f.settings.fail = "herdr remove";
+  f.settings.machineList[0].name = "two-primary";
+  f.settings.fail = "hc rm";
   assert.equal(await status(f.invoke("down")), 29);
-  assert.deepEqual(f.keys(), ["sbx ls", "peco", "herdr list", "herdr remove"]);
+  assert.deepEqual(f.keys(), ["sbx ls", "peco", "hc ls", "hc rm"]);
 });
 
 test("down stops one listed sandbox even without a profile; ls and prune forward arguments unchanged", async (t) => {
