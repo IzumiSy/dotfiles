@@ -12,10 +12,10 @@
     "npm:@grammeaway/pi-clip",
     "npm:@ff-labs/pi-fff"
   ],
-  "lastChangelogVersion": "1.8.0",
+  "lastChangelogVersion": "1.9.0",
   "extensionChangelogVersions": {
     "{\"source\":\"npm:@wierdbytes/pi-peon\",\"scope\":\"user\"}": "0.2.0",
-    "{\"source\":\"npm:pi-agent-browser-native\",\"scope\":\"user\"}": "0.9.60"
+    "{\"source\":\"npm:pi-agent-browser-native\",\"scope\":\"user\"}": "0.9.65"
   },
   "notices": {
     "cacheMisses": true,
