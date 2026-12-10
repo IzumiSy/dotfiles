@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { checkWorkspace, createPublisher, enroll, probe, serviceStatus } from "../sbx/misb/server.mjs";
+import { checkWorkspace, createPublisher, enroll, machinePorts, probe, serviceStatus } from "../sbx/misb/server.mjs";
 
 const alpha = { id: "00000000-0000-4000-8000-000000000001", name: "sbx-alpha.local", state: "running" };
 const beta = { id: "00000000-0000-4000-8000-000000000002", name: "sbx-beta", state: "running" };
@@ -88,6 +88,34 @@ async function rpc({ http, credentials }, op, data = {}, overrides = {}) {
 }
 
 const mutations = (calls) => calls.filter(([first]) => first === "--no-input");
+
+test("the Ports pane sees and opens only the selected Machine's current loopback mapping", async (t) => {
+  const f = await fixture(t);
+  const name = "sbx-project-123456abcdef-demo";
+  f.sandboxes[name] = { ...alpha, name };
+  f.ports[name] = [loopback(3000, 53000), loopback(3001, 53001, { host_ip: "0.0.0.0" })];
+  const registration = { name: "sandbox", target: `${name}.sbx` };
+  const deps = { run: f.run, open: async url => f.opens.push(url), hc: async () => JSON.stringify({ machines: [
+    registration, { name: "proxy", target: `${name}.sbx`, via: "server" },
+    { name: "remote", target: "server" }, { name: "temp", target: `${name}.sbx`, temporary: true },
+  ] }) };
+  f.calls.length = 0;
+  assert.equal(await machinePorts("sandbox", { probe: true }, deps), true);
+  for (const other of ["proxy", "remote", "temp", "missing"]) {
+    assert.equal(await machinePorts(other, { probe: true }, deps), false);
+    assert.equal(await machinePorts(other, {}, deps), null);
+  }
+  assert.deepEqual(f.calls, []);
+  const data = await machinePorts("sandbox", {}, deps);
+  assert.deepEqual(data, { id: alpha.id, mappings: [{ port: 3000, hostPort: 53000 }] });
+  assert.deepEqual(await machinePorts("sandbox", { id: data.id, ...data.mappings[0] }, deps), data.mappings[0]);
+  assert.deepEqual(f.opens, ["http://127.0.0.1:53000/"]);
+  await assert.rejects(machinePorts("sandbox", { id: data.id, port: 3001, hostPort: 53001 }, deps), /No matching/);
+  f.sandboxes[name].id = beta.id;
+  await assert.rejects(machinePorts("sandbox", { id: data.id, ...data.mappings[0] }, deps), /replaced/);
+  assert.equal(f.opens.length, 1);
+  assert.deepEqual(mutations(f.calls), []);
+});
 
 test("a workspace must not include host misb state, including through a symlink", async (t) => {
   const f = await fixture(t);

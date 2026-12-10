@@ -114,10 +114,17 @@ async function sbx(run, args) {
   }
 }
 
-async function checkSandbox(run, { id, name }) {
+async function runningSandbox(run, name) {
   const info = JSON.parse(await sbx(run, ["inspect", name, "--json"]));
-  if (info?.name !== name || info.id !== id || info.state !== "running") {
-    throw new HttpError(409, "Enrolled sandbox is not running or has been replaced");
+  if (info?.name !== name || typeof info.id !== "string" || !idPattern.test(info.id) || info.state !== "running") {
+    throw new HttpError(409, "Sandbox is not running or has been replaced");
+  }
+  return info.id;
+}
+
+async function checkSandbox(run, { id, name }) {
+  if (await runningSandbox(run, name) !== id) {
+    throw new HttpError(409, "Sandbox is not running or has been replaced");
   }
 }
 
@@ -171,12 +178,37 @@ async function openBrowser(url) {
   });
 }
 
+async function checkedMappings(run, record) {
+  const current = await mappings(run, record.name);
+  // Local sbx port commands take a name, not a UUID. Recheck after reads and before writes.
+  await checkSandbox(run, record);
+  return current;
+}
+
+// Host-only entry point: use the local Machine registration, never sandbox credentials.
+export async function machinePorts(machine, { probe, id, port, hostPort } = {}, { run = runSbx, hc = runHc, open = openBrowser } = {}) {
+  const registration = parseMachineList(await hc(["machine", "ls", "--json"]))
+    .find(m => m.name === machine && !m.via && !m.temporary);
+  const name = /^(sbx-[a-z0-9-]+-[0-9a-f]{12}-[a-z0-9][a-z0-9-]{0,19})\.sbx$/.exec(registration?.target ?? "")?.[1];
+  if (probe) return validName(name);
+  if (!validName(name)) {
+    if (id !== undefined) throw new Error("This Machine is not a misb Sandbox.");
+    return null;
+  }
+  if (id !== undefined) {
+    if (typeof id !== "string" || !idPattern.test(id) || !isPort(port) || !isPort(hostPort)) {
+      throw new Error("Expected a sandbox UUID and two valid ports.");
+    }
+    return handleOperation(run, open, { id, name }, "open", { port, hostPort });
+  }
+  const sandboxId = await runningSandbox(run, name);
+  return { id: sandboxId, mappings: (await checkedMappings(run, { id: sandboxId, name })).map(publicMapping) };
+}
+
 async function handleOperation(run, open, record, op, { port, hostPort }) {
   await checkSandbox(run, record);
   const { name } = record;
-  const current = await mappings(run, name);
-  // Local sbx port commands take a name, not a UUID. Recheck after reads and before writes.
-  await checkSandbox(run, record);
+  const current = await checkedMappings(run, record);
   if (op === "list") return current.map(publicMapping);
   const selected = current.find((item) => item.port === port && (hostPort === null || item.hostPort === hostPort));
   if (op === "map" && selected) return publicMapping(selected);

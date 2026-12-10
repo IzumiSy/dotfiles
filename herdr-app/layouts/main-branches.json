@@ -57,7 +57,7 @@
               }
             }
           },
-          "panel": {
+          "misb-ports": {
             "background": "background",
             "corners": {
               "radii": [
@@ -99,7 +99,7 @@
               }
             }
           },
-          "panel": {
+          "misb-ports": {
             "background": "background",
             "corners": {
               "radii": [
@@ -141,7 +141,7 @@
               }
             }
           },
-          "panel": {
+          "misb-ports": {
             "background": "background",
             "corners": {
               "radii": [
@@ -292,15 +292,32 @@
       "type": "column",
       "children": [
         {
-          "id": "tabs",
-          "type": "block",
-          "content": {
-            "mod": "sheet-tabs"
-          },
+          "id": "tab-strip",
+          "type": "row",
           "size": {
             "px": 46
           },
-          "window_drag": true
+          "resizable": false,
+          "children": [
+            {
+              "id": "tabs",
+              "type": "block",
+              "content": {
+                "mod": "sheet-tabs"
+              },
+              "window_drag": true
+            },
+            {
+              "id": "right-panel-toggle",
+              "type": "block",
+              "content": {
+                "mod": "misb-ports"
+              },
+              "size": {
+                "px": 160
+              }
+            }
+          ]
         },
         {
           "id": "work-body",
@@ -350,35 +367,18 @@
                   "background": "border"
                 },
                 {
-                  "id": "panel",
+                  "id": "misb-ports",
                   "type": "column",
                   "children": [
                     {
-                      "id": "panel-body",
-                      "type": "stack",
-                      "children": [
-                        {
-                          "id": "files",
-                          "type": "block",
-                          "content": {
-                            "mod": "files",
-                            "props": {
-                              "bare": true
-                            }
-                          }
-                        },
-                        {
-                          "id": "changes",
-                          "type": "block",
-                          "content": {
-                            "mod": "changes",
-                            "props": {
-                              "bare": true
-                            }
-                          }
+                      "id": "workspace-files",
+                      "type": "block",
+                      "content": {
+                        "mod": "files",
+                        "props": {
+                          "bare": true
                         }
-                      ],
-                      "active": "files"
+                      }
                     }
                   ],
                   "size": {

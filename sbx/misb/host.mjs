@@ -236,5 +236,14 @@ export function hostCommands({ run = runCommand, publisher = hostPublisher,
     ls: passthrough("ls"),
     prune: passthrough("prune"),
     service: (args) => service(args, publisher),
+    async ports([machine, id, port, hostPort, ...rest]) {
+      const probe = id === "--probe" && port === undefined;
+      if (!/^[a-z0-9][a-z0-9._-]{0,31}$/.test(machine ?? "") || rest.length ||
+          (id !== undefined && !probe && ![port, hostPort].every(p => /^\d{1,5}$/.test(p ?? "")))) {
+        throw new Error("Usage: misb ports <machine> [--probe | <sandbox-uuid> <sandbox-port> <host-port>]");
+      }
+      const args = probe ? { probe } : { id, port: Number(port), hostPort: Number(hostPort) };
+      console.log(JSON.stringify(await publisher.machinePorts(machine, args)));
+    },
   };
 }

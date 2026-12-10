@@ -67,7 +67,7 @@ herdr="$HOME/.config/herdr-app"
 mkdir -p "$herdr"
 printf 'local runtime state\n' > "$herdr/view.json"
 bash "$root/setup" >/dev/null
-for source in keys.json settings.json layouts/main-branches.json mods/picker-expanded mods/sheet-side-extended; do
+for source in keys.json settings.json layouts/main-branches.json mods/misb-ports mods/picker-expanded mods/sheet-side-extended; do
   [[ -e "$herdr/$source" && $(readlink "$herdr/$source") == "$root/herdr-app/$source" ]]
 done
 [[ $(readlink "$HOME/.local/bin/misb") == "$root/sbx/misb/cli.mjs" && -x "$HOME/.local/bin/misb" ]]

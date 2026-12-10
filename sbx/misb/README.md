@@ -53,8 +53,20 @@ The Sandbox can read everything there but cannot edit or delete host files.
 The host directory must exist and must not be a symlink. Existing Sandbox mounts
 are unchanged.
 
-The Space opens a shell in the clone. Run `pi` there when ready. If the
-Sandbox registers but the Space does not open, use `+` next to the Machine in
+The Space opens a shell in the clone. Run `pi` there when ready. In the
+`main-branches` layout, **Ports** at the right of the tab bar opens a dropdown
+anchored to the button for the active misb Sandbox. The badge before **Ports**
+counts its published ports. Choose one to open its HTTP URL in the host browser
+and close the popup. Use `misb map` in the Sandbox to publish
+a port first; the popup never publishes or removes mappings.
+
+**Files** still opens the right pane, on host Spaces as well as Sandbox Spaces.
+Its open/closed state is remembered per Space.
+
+The Files button here reuses Herdr's built-in Files view. Herdr's original
+Files and Changes buttons remain disabled via its app-wide preference.
+
+If the Sandbox registers but the Space does not open, use `+` next to the Machine in
 Herdr App's sidebar. `misb down` removes `hc` registrations targeting
 `<sandbox-name>.sbx` before stopping, so `hc` does not reconnect. To resume the
 same Sandbox and register it again:

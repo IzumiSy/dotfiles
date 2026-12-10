@@ -29,6 +29,7 @@ LINKS=(
   "herdr-app/settings.json:$HERDR_APP_DIR/settings.json"
   "herdr-app/layouts/main-branches.json:$HERDR_APP_DIR/layouts/main-branches.json"
   # The mod loader rejects relative imports that resolve outside the mod root.
+  "herdr-app/mods/misb-ports:$HERDR_APP_DIR/mods/misb-ports"
   "herdr-app/mods/picker-expanded:$HERDR_APP_DIR/mods/picker-expanded"
   "herdr-app/mods/sheet-side-extended:$HERDR_APP_DIR/mods/sheet-side-extended"
   "git/config:${XDG_CONFIG_HOME:-$HOME/.config}/git/config"
