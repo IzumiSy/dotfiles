@@ -144,6 +144,9 @@ async function up(args, { run, publisher, randomId }) {
   run(sbx, ["exec", "-i", "--user", "agent", name, "node", "/usr/local/lib/misb/save-credential.mjs", info.id],
     { input: JSON.stringify(enrollment) });
 
+  // Start with the sbx runtime environment before hc's SSH connection can auto-start the core.
+  run(sbx, ["exec", "--no-progress", "--user", "agent", "--env", "SHELL=/bin/bash", name,
+    "/home/agent/.local/bin/hc", "server", "start"], { quiet: true });
   await registerAndOpenSpace({ name, label, folder }, { hc, app, run });
 }
 
@@ -155,7 +158,7 @@ async function registerAndOpenSpace({ name, label, folder }, { hc, app, run }) {
   // hc limits machine names to 32 characters; keep the Space's full display name.
   const machine = existing?.name ?? (label.length > 32 || machines.some((m) => m.name === label)
     ? `${label.slice(0, 19)}-${createHash("sha256").update(name).digest("hex").slice(0, 12)}` : label);
-  if (!existing) run(hc, ["machine", "add", target, "--name", machine, "--install"]);
+  if (!existing) run(hc, ["machine", "add", target, "--name", machine]);
   await openSpace(app, { name: label, machine, folder }, run);
 }
 

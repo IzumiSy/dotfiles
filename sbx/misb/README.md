@@ -73,7 +73,9 @@ same Sandbox and register it again:
 
 ```bash
 sbx run -d --name <sandbox-name>
-hc machine add <sandbox-name>.sbx --name <machine-name> --install
+sbx exec --no-progress --user agent --env SHELL=/bin/bash <sandbox-name> \
+  /home/agent/.local/bin/hc server start
+hc machine add <sandbox-name>.sbx --name <machine-name>
 herdr-app do space.new --machine <machine-name> --folder <sandbox-checkout-path>
 ```
 

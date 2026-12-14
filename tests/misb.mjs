@@ -67,7 +67,8 @@ printf '%s\\n' "$PI_CODING_AGENT_DIR" '${piToken}'
     const tool = basename(program);
     const [command, sub] = args;
     const key = tool === "git" ? `git ${args.at(-1)}` :
-      tool === "sbx" && command === "exec" && sub === "--no-progress" ? "sbx init" :
+      tool === "sbx" && command === "exec" && sub === "--no-progress" ?
+        (args.at(-3) === "/home/agent/.local/bin/hc" ? "sbx start hc" : "sbx init") :
         tool === "sbx" && command === "run" && sub === "-d" ? "sbx detach" :
           tool === "sbx" && command === "secret" ? `sbx secret ${args[2]}` :
           tool === "hc" ? `hc ${sub}` : tool === "herdr-app" ? `app ${sub ?? command}` :
@@ -101,7 +102,7 @@ printf '%s\\n' "$PI_CODING_AGENT_DIR" '${piToken}'
         if (settings.cancel) throw exited(1);
         return `${settings.choice}\n`;
       case "sbx secret github": case "sbx secret pi-copilot": case "sbx init": case "sbx detach":
-      case "sbx exec": case "sbx stop": case "sbx prune": case "hc add": case "hc rm": return "";
+      case "sbx exec": case "sbx start hc": case "sbx stop": case "sbx prune": case "hc add": case "hc rm": return "";
       default: assert.fail(`Unexpected command: ${tool} ${args.join(" ")}`);
     }
   }
@@ -168,7 +169,7 @@ async function status(promise) {
   catch (error) { return error.exitCode ?? 1; }
 }
 
-test("up initializes the clone, detaches, enrolls, then registers and opens a Space in the checkout", async (t) => {
+test("up initializes the clone and starts the sandbox core before registering and opening a Space", async (t) => {
   const f = fixture(t);
   await f.invoke("up", "manual");
   const name = sandboxName(f.workspace, "manual");
@@ -176,7 +177,7 @@ test("up initializes the clone, detaches, enrolls, then registers and opens a Sp
   assert.deepEqual(f.keys().filter((key) => !key.startsWith("git ")), [
     "sbx ls", "app status", "pi", "publisher check", ...(mac ? ["publisher check"] : []),
     "publisher ensure", "sbx secret github", "sbx secret pi-copilot", "sbx create", "sbx init",
-    "sbx detach", "sbx inspect", "publisher enroll", "sbx exec", "hc ls", "hc add", "app space.new",
+    "sbx detach", "sbx inspect", "publisher enroll", "sbx exec", "sbx start hc", "hc ls", "hc add", "app space.new",
   ]);
   assert.deepEqual(f.calls.filter(({ key }) => key === "publisher check").map(({ args }) => args[0]),
     mac ? [f.workspace, f.pictures] : [f.workspace]);
@@ -193,8 +194,10 @@ test("up initializes the clone, detaches, enrolls, then registers and opens a Sp
   const { args, options } = f.call("sbx exec");
   assert.deepEqual(args, ["exec", "-i", "--user", "agent", name, "node", "/usr/local/lib/misb/save-credential.mjs", uuid]);
   assert.deepEqual(JSON.parse(options.input), credential);
-  assert.deepEqual(f.call("hc add").args,
-    ["machine", "add", `${name}.sbx`, "--name", "mixed-workspace-manual", "--install"]);
+  assert.deepEqual(f.call("sbx start hc").args,
+    ["exec", "--no-progress", "--user", "agent", "--env", "SHELL=/bin/bash", name,
+      "/home/agent/.local/bin/hc", "server", "start"]);
+  assert.deepEqual(f.call("hc add").args, ["machine", "add", `${name}.sbx`, "--name", "mixed-workspace-manual"]);
   const [verb, command, payload] = f.call("app space.new").args;
   assert.deepEqual([verb, command], ["do", "space.new"]);
   assert.deepEqual(JSON.parse(payload), { name: "mixed-workspace-manual", machine: "mixed-workspace-manual", folder: checkout });
@@ -319,10 +322,10 @@ test("up rejects invalid IDs, unsupported checkouts, and invalid Copilot endpoin
   assert.ok(f.call("sbx create").args.includes("copilot_host=api.githubcopilot.com"));
 });
 
-test("a failed initialization or enrollment does not register with hc", async (t) => {
+test("a failed initialization, enrollment, or core startup does not register with hc", async (t) => {
   const f = fixture(t);
   for (const stage of ["pi", "publisher check", "publisher ensure", "sbx secret github", "sbx secret pi-copilot",
-    "sbx create", "sbx init", "sbx detach", "sbx inspect", "publisher enroll", "sbx exec"]) {
+    "sbx create", "sbx init", "sbx detach", "sbx inspect", "publisher enroll", "sbx exec", "sbx start hc"]) {
     f.calls.length = 0;
     f.settings.fail = stage;
     await assert.rejects(() => f.invoke("up", "failed"));

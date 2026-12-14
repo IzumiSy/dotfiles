@@ -57,7 +57,22 @@ build: |
       && nvm alias default lts/krypton \
       && nvm use default'
 
-  # misb up installs herdr-core over SSH when the machine needs it.
+  # Install before the first Herdr connection so misb can start the core explicitly.
+  ARG TARGETARCH
+  RUN --mount=type=tmpfs,target=/tmp set -eu; \
+      version=0.1.23; \
+      case "$TARGETARCH" in \
+        arm64) arch=aarch64; sha256=7ea2d4a3ed1d5b8b93331f72666aabf6e219dc73c1791a84ab4ff4a6ef93483d ;; \
+        amd64) arch=x86_64; sha256=c2779a183d8dae5183e08a3492b7fcb24e95d5da26386428365a884a9c02066d ;; \
+        *) echo "Unsupported herdr-core architecture: $TARGETARCH" >&2; exit 1 ;; \
+      esac; \
+      curl -fsSL "https://releases.herdr.dev/core/${version}/herdr-core-linux-${arch}.tar.gz" -o /tmp/herdr-core.tar.gz; \
+      printf '%s  %s\n' "$sha256" /tmp/herdr-core.tar.gz | sha256sum -c -; \
+      tar -xzf /tmp/herdr-core.tar.gz -C /tmp herdr-core; \
+      mkdir -p /home/agent/.local/bin; \
+      install -m 0755 /tmp/herdr-core /home/agent/.local/bin/herdr-core; \
+      ln -s herdr-core /home/agent/.local/bin/hc; \
+      test "$(/home/agent/.local/bin/hc --version)" = "hc $version"
   ENV PATH="/home/agent/.local/bin:$PATH"
 
   # Install the guest side of misb, not the host controller or publisher.

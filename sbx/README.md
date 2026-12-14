@@ -7,8 +7,10 @@ For installation and everyday commands, see the [misb README](misb/README.md).
 
 The Kit extends `docker.io/sbx/shell-docker-image:latest` with Pi, pnpm,
 agent-browser, Chromium, nvm, Neovim, git-delta, tig, peco, fd, Starship, and
-Cymbal. `misb up` installs herdr-core (`hc`) over SSH as needed and opens a
-Herdr App Space in the sandbox checkout.
+Cymbal, plus a pinned herdr-core (`hc`) release. `misb up` starts that core
+through `sbx exec` before registering it over SSH and opening a Herdr App
+Space in the sandbox checkout. An explicit `hc server start` keeps the sbx
+runtime proxy environment; an automatic start on connection does not.
 
 [`entrypoint.sh`](scripts/entrypoint.sh) clones or updates `~/dotfiles` and links
 the shared configuration without replacing conflicting local files. `misb up`
