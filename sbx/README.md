@@ -5,12 +5,12 @@ For installation and everyday commands, see the [misb README](misb/README.md).
 
 ## Image and startup
 
-The Kit extends `docker.io/sbx/shell-docker-image:latest` with Pi, pnpm,
-agent-browser, Chromium, nvm, Neovim, git-delta, tig, peco, fd, Starship, and
-Cymbal, plus a pinned herdr-core (`hc`) release. `misb up` starts that core
-through `sbx exec` before registering it over SSH and opening a Herdr App
-Space in the sandbox checkout. An explicit `hc server start` keeps the sbx
-runtime proxy environment; an automatic start on connection does not.
+The Kit extends `docker.io/sbx/shell-docker-image:latest` with Pi, GitHub
+Copilot CLI, pnpm, agent-browser, Chromium, nvm, Neovim, git-delta, tig, peco,
+fd, Starship, and Cymbal, plus a pinned herdr-core (`hc`) release. `misb up`
+starts that core through `sbx exec` before registering it over SSH and opening
+a Herdr App Space in the sandbox checkout. An explicit `hc server start` keeps
+the sbx runtime proxy environment; an automatic start on connection does not.
 
 [`entrypoint.sh`](scripts/entrypoint.sh) clones or updates `~/dotfiles` and links
 the shared configuration without replacing conflicting local files. `misb up`
@@ -31,7 +31,8 @@ host. The host proxy injects real credentials only for approved destinations.
 [`configure-copilot.mjs`](scripts/configure-copilot.mjs) configures Pi with the
 `proxy-managed` placeholder and preserves other providers and settings. Keep
 host credential helpers and their configuration outside writable sandbox
-mounts.
+mounts. Run `copilot` in a new `misb up` sandbox to use GitHub Copilot CLI with
+these same proxy-managed credentials; no separate login is needed.
 
 Direct Kit launches require `--kit-arg copilot_host=...`. Without
 `PI_COPILOT_BASE_URL`, they skip Pi's proxy initialization; without enrollment

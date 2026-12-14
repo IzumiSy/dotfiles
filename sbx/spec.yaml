@@ -44,7 +44,7 @@ build: |
   # Global CLI tools use the base image's Node.js.
   USER agent
   WORKDIR /home/agent
-  RUN npm install -g @earendil-works/pi-coding-agent pnpm agent-browser
+  RUN npm install -g @earendil-works/pi-coding-agent @github/copilot@1.0.125 pnpm agent-browser
 
   # nvm bootstrap, Node.js LTS versions, then Krypton as the default.
   RUN bash -o pipefail -c \
