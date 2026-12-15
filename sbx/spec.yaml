@@ -16,9 +16,11 @@ build: |
   # System CLI tools.
   USER root
   RUN apt-get update \
-      && apt-get install -y --no-install-recommends git-delta neovim tig peco fd-find \
+      && apt-get install -y --no-install-recommends git-delta neovim tig peco fd-find eza bat \
       && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' neovim)" ge 0.11.3 \
       && ln -sf /usr/bin/fdfind /usr/local/bin/fd \
+      && (command -v bat >/dev/null || ln -s /usr/bin/batcat /usr/local/bin/bat) \
+      && bat --version \
       && rm -rf /var/lib/apt/lists/*
   RUN --mount=type=tmpfs,target=/tmp bash -o pipefail -c \
       'curl -fsSL https://starship.rs/install.sh | sh -s -- --yes --version v1.27.0'
