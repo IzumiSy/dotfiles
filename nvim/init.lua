@@ -108,7 +108,18 @@ require("lazy").setup({
     "echasnovski/mini.pick",
     config = function()
       require("mini.pick").setup()
-      vim.keymap.set("n", "<leader>pp", MiniPick.builtin.files)
+      vim.keymap.set("n", "<leader>pp", function()
+        if vim.fn.executable("rg") ~= 1 then return MiniPick.builtin.files() end
+
+        MiniPick.builtin.cli({ command = { "rg", "--files", "--color=never", "--hidden", "--glob", "!.git" } }, {
+          source = {
+            name = "Files (rg)",
+            show = function(buf_id, items, query)
+              MiniPick.default_show(buf_id, items, query, { show_icons = true })
+            end,
+          },
+        })
+      end)
     end,
   },
   {
