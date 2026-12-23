@@ -26,6 +26,21 @@ upgrading from the Bash function, open a fresh shell so it no longer shadows
 the executable. On the first interactive launch, `sbx` may ask you to approve
 GitHub and Copilot credentials for their specified domains.
 
+### Disable SSH agent forwarding
+
+Docker Sandboxes forwards the host SSH agent by default. Keep forwarding off:
+otherwise sandbox processes can authenticate with host keys even though the
+private keys stay on the host. GitHub HTTPS does not need agent forwarding, and
+Herdr can still connect to the sandbox over SSH.
+
+On the host, run the following. This applies to all local sandboxes.
+Save any work before restarting the daemon; the restart may interrupt connections.
+
+```bash
+sbx settings set ssh.agentForwardingEnabled false
+sbx daemon restart
+```
+
 ## Host commands
 
 | Command | Purpose |
