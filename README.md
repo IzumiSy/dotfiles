@@ -89,9 +89,18 @@ deny rule. Keeping the native macOS job also checks behavior a Linux sandbox can
 ### SSH commit signing
 
 The Git config enables SSH commit signing by default (Git 2.34 or later).
-Put the public signing key at `~/.ssh/gitcommit.pub` and make the matching
-private key available as `~/.ssh/gitcommit` or through your SSH agent. Commits
-will fail if Git cannot sign, including in sandboxes without a signing key.
+Put the public signing key at `~/.ssh/gitcommit.pub`. To reuse an existing key
+pair without renaming it, replace `id_signing` below with its basename:
+
+```sh
+ln -s id_signing.pub ~/.ssh/gitcommit.pub
+ln -s id_signing ~/.ssh/gitcommit
+```
+
+If the matching key is loaded in your SSH agent, only the public-key link is
+needed. Otherwise, OpenSSH looks for `~/.ssh/gitcommit`; it does not look for
+the private key next to the target of the public-key link. Commits will fail
+if Git cannot sign, including in sandboxes without access to the key.
 
 For GitHub verification, register the public key as a **Signing Key**, not just
 an Authentication Key (`gh ssh-key add ~/.ssh/gitcommit.pub --type signing`).
