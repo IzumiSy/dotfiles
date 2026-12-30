@@ -59,6 +59,7 @@ prepare() {
 
 # Create or replace symlinks.
 install_links() {
+  local backup
   prepare
 
   for entry in "${LINKS[@]}"; do
@@ -72,8 +73,18 @@ install_links() {
     fi
 
     if [[ -e "$dst" ]] && [[ ! -L "$dst" ]]; then
-      echo "error: $dst already exists; remove or move it and re-run." >&2
-      exit 1
+      if [[ "$backup_existing" == true && -f "$dst" ]]; then
+        if [[ ! -e "$target" ]]; then
+          echo "error: $target does not exist; leaving $dst unchanged." >&2
+          exit 1
+        fi
+        backup="$(mktemp "$dst.dotfiles-backup.XXXXXX")"
+        mv -f "$dst" "$backup"
+        echo "backed up $dst to $backup"
+      else
+        echo "error: $dst already exists; remove or move it and re-run." >&2
+        exit 1
+      fi
     fi
 
     ln -snvf "$target" "$dst"
@@ -96,10 +107,19 @@ uninstall_links() {
   done
 }
 
+action="${1:-install}"
+if [[ $# -gt 0 ]]; then shift; fi
+
+backup_existing=true
+if [[ "$action" == install && "${1:-}" == --no-backup-existing ]]; then
+  backup_existing=false
+  shift
+fi
+
 # Optional targets use the source names from LINKS.
-if [[ $# -gt 1 ]]; then
+if [[ $# -gt 0 ]]; then
   selected=()
-  for name in "${@:2}"; do
+  for name in "$@"; do
     match=""
     for entry in "${LINKS[@]}"; do
       if [[ "${entry%%:*}" == "$name" ]]; then
@@ -116,8 +136,7 @@ if [[ $# -gt 1 ]]; then
   LINKS=("${selected[@]}")
 fi
 
-# Default action is install.
-case "${1:-install}" in
+case "$action" in
   install)
     check_tools
     install_links
@@ -128,7 +147,7 @@ case "${1:-install}" in
     uninstall_links
     ;;
   *)
-    echo "Usage: $0 [install|uninstall] [link ...]"
+    echo "Usage: $0 [install [--no-backup-existing] | uninstall] [link ...]"
     exit 1
     ;;
 esac

@@ -17,6 +17,11 @@
 
 `./setup` without arguments defaults to `install`. Without link arguments, all links are selected. Unknown link names fail before any changes are made.
 
+Before creating a link, `install` renames each conflicting regular file in place
+(e.g., `keys.json` becomes `keys.json.dotfiles-backup.A1b2C3`). Use
+`--no-backup-existing` to stop instead of replacing existing files. Existing
+directories must still be moved aside manually.
+
 ### Herdr Desktop
 
 `./setup install` links the settings, layout, and custom mod folders in
@@ -25,8 +30,12 @@
 relative imports work. Herdr's generated editor files inside those folders are
 ignored by Git; runtime state stays in the app's home.
 
-If switching an existing installation to links, quit Herdr Desktop and move the
-conflicting files and mod folders aside first; `setup` does not overwrite them.
+If switching an existing installation to links, quit Herdr Desktop first.
+To back up and replace only the shortcut and settings files, run:
+
+```bash
+./setup install herdr-app/keys.json herdr-app/settings.json
+```
 
 After starting Herdr Desktop, select `main-branches` in Settings → Look, or run
 `herdr-app do layout.switch --name main-branches`. Changes made in the app to

@@ -30,26 +30,32 @@ bash "$root/setup" uninstall nvim >/dev/null
 bash "$root/setup" install nvim >/dev/null
 [[ $(< "$tmp/other-nvim/init.lua") == 'local config' && ! -e $tmp/other-nvim/nvim ]]
 
-# Regular files must never be overwritten or removed.
+# Existing files are backed up by default and left untouched when opted out.
 printf 'local vimrc\n' > "$HOME/.vimrc"
-if bash "$root/setup" install _vimrc >/dev/null 2> "$tmp/error"; then
-  echo 'setup unexpectedly overwrote a regular file' >&2
+if bash "$root/setup" install --no-backup-existing _vimrc >/dev/null 2> "$tmp/error"; then
+  echo 'setup unexpectedly replaced a regular file with backups disabled' >&2
   exit 1
 fi
 bash "$root/setup" uninstall _vimrc >/dev/null
 [[ $(< "$HOME/.vimrc") == 'local vimrc' ]]
+bash "$root/setup" install _vimrc >/dev/null
+[[ $(readlink "$HOME/.vimrc") == "$root/_vimrc" ]]
+vimrc_backup=("$HOME"/.vimrc.dotfiles-backup.*)
+[[ $(< "${vimrc_backup[0]}") == 'local vimrc' ]]
 
-# Herdr config follows the app's home override without replacing existing files.
+# Backups respect link selection and the app home override.
 herdr_override="$tmp/custom Herdr home"
 mkdir -p "$herdr_override"
+printf 'local keys\n' > "$herdr_override/keys.json"
 printf 'local settings\n' > "$herdr_override/settings.json"
-if HERDR_APP_HOME="$herdr_override" bash "$root/setup" install herdr-app/settings.json >/dev/null 2> "$tmp/error"; then
-  echo 'setup unexpectedly overwrote Herdr settings' >&2
-  exit 1
-fi
-HERDR_APP_HOME="$herdr_override" bash "$root/setup" install herdr-app/keys.json >/dev/null
-[[ $(readlink "$herdr_override/keys.json") == "$root/herdr-app/keys.json" ]]
-[[ $(< "$herdr_override/settings.json") == 'local settings' ]]
+for run in 1 2; do
+  HERDR_APP_HOME="$herdr_override" bash "$root/setup" install herdr-app/keys.json >/dev/null
+  [[ $(readlink "$herdr_override/keys.json") == "$root/herdr-app/keys.json" ]]
+done
+backups=("$herdr_override"/keys.json.dotfiles-backup.*)
+[[ ${#backups[@]} -eq 1 ]]
+[[ $(< "${backups[0]}") == 'local keys' ]]
+[[ ! -L "$herdr_override/settings.json" && $(< "$herdr_override/settings.json") == 'local settings' ]]
 mkdir -p "$herdr_override/mods/picker-expanded"
 printf 'local mod\n' > "$herdr_override/mods/picker-expanded/main.js"
 if HERDR_APP_HOME="$herdr_override" bash "$root/setup" install herdr-app/mods/picker-expanded >/dev/null 2> "$tmp/error"; then
