@@ -13,9 +13,10 @@ opening a Herdr App Space in the sandbox checkout. An explicit `hc server start`
 the sbx runtime proxy environment; an automatic start on connection does not.
 
 [`entrypoint.sh`](scripts/entrypoint.sh) clones or updates `~/dotfiles` and links
-the shared configuration without replacing conflicting local files. `misb up`
-runs the entrypoint via `sbx exec` without allocating a TTY, then starts the
-sandbox detached only after initialization succeeds.
+the shared configuration. It backs up conflicting regular files before linking
+and stops on directory conflicts. `misb up` runs the entrypoint via `sbx exec`
+without allocating a TTY, then starts the sandbox detached only after
+initialization succeeds.
 Changes to the image, packaged scripts, or network policy require a **new**
 sandbox; restarting an existing one does not apply them.
 

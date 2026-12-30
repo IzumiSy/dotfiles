@@ -10,7 +10,7 @@ export GIT_CONFIG_GLOBAL="$tmp/gitconfig" GIT_CONFIG_NOSYSTEM=1
 unset XDG_CONFIG_HOME PI_COPILOT_BASE_URL
 mkdir -p "$HOME" "$tmp/remote/pi" "$tmp/remote/nvim" "$tmp/remote/git"
 cp "$root/setup" "$root/_starship.toml" "$tmp/remote/"
-cp "$root/git/config" "$root/git/ignore" "$root/git/_tigrc" "$tmp/remote/git/"
+cp "$root/git/config" "$root/git/ignore" "$root/git/_tigrc" "$root/git/git-ssh-keygen" "$tmp/remote/git/"
 printf ':\n' > "$tmp/remote/nvim/init.lua"
 printf 'first\n' > "$tmp/remote/pi/AGENTS.md"
 printf '{}\n' > "$tmp/remote/pi/settings.json"
@@ -39,6 +39,7 @@ git config --file "$tmp/expected.gitconfig" core.excludesfile "$HOME/.config/git
 
 # Initialization and updates preserve the existing Bash and unrelated Git settings.
 bash "$script"
+[[ -x $HOME/.local/bin/git-ssh-keygen ]]
 cmp "$tmp/expected.gitconfig" "$HOME/.gitconfig"
 [[ $(< "$HOME/.bashrc") == ':' ]]
 printf 'second\n' > "$tmp/remote/pi/AGENTS.md"
@@ -47,26 +48,27 @@ bash "$script"
 cmp "$tmp/expected.gitconfig" "$HOME/.gitconfig"
 [[ $(< "$HOME/.bashrc") == ':' ]]
 
-# Existing regular settings/directories must prevent shell entry and stay intact.
-for target in .pi/agent/settings.json .config/nvim; do
-  rm "$HOME/$target" "$BASH_ARGS"
-  if [[ $target == .config/nvim ]]; then
-    mkdir "$HOME/$target"
-    printf 'local config\n' > "$HOME/$target/init.lua"
-  else
-    printf 'local config\n' > "$HOME/$target"
-  fi
-  if bash "$script"; then echo 'setup overwrote existing config' >&2; exit 1; fi
-  [[ ! -e $BASH_ARGS ]]
-  if [[ -d $HOME/$target ]]; then
-    [[ $(< "$HOME/$target/init.lua") == 'local config' && ! -e $HOME/$target/nvim ]]
-    rm "$HOME/$target/init.lua"; rmdir "$HOME/$target"
-  else
-    [[ $(< "$HOME/$target") == 'local config' ]]
-    rm "$HOME/$target"
-  fi
-  bash "$script"
-done
+# A conflicting regular file is backed up and shell entry still succeeds.
+settings="$HOME/.pi/agent/settings.json"
+rm "$settings" "$BASH_ARGS"
+printf 'local config\n' > "$settings"
+bash "$script"
+[[ -L $settings && -s $BASH_ARGS ]]
+backups=("$settings".dotfiles-backup.*)
+[[ ${#backups[@]} -eq 1 && -f ${backups[0]} ]]
+[[ $(< "${backups[0]}") == 'local config' ]]
+
+# A conflicting directory stays intact and prevents shell entry.
+nvim="$HOME/.config/nvim"
+rm "$nvim" "$BASH_ARGS"
+mkdir "$nvim"
+printf 'local config\n' > "$nvim/init.lua"
+if bash "$script"; then echo 'setup accepted a conflicting directory' >&2; exit 1; fi
+[[ ! -e $BASH_ARGS && ! -L $nvim && ! -e $nvim/nvim ]]
+[[ $(< "$nvim/init.lua") == 'local config' ]]
+rm "$nvim/init.lua"
+rmdir "$nvim"
+bash "$script"
 
 # Failed credential configuration must prevent shell entry.
 export COPILOT_CONFIG_SCRIPT="$root/sbx/scripts/configure-copilot.mjs"

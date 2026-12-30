@@ -17,6 +17,7 @@ bash "$dotfiles/setup" install \
   nvim \
   pi/AGENTS.md \
   pi/settings.json \
+  git/git-ssh-keygen \
   git/config \
   git/ignore \
   git/_tigrc
