@@ -85,3 +85,13 @@ deny rule. Keeping the native macOS job also checks behavior a Linux sandbox can
 - `uninstall` is also effectively idempotent: it removes only links that point at this repo.
 - Git configuration and global ignore patterns are linked to `${XDG_CONFIG_HOME:-$HOME/.config}/git/config` and `git/ignore`. `setup` leaves an existing `~/.gitconfig` untouched; its settings take precedence.
 - Sandbox startup points sbx's global `core.excludesfile` at the XDG ignore file while preserving other settings and repository-specific overrides.
+
+### SSH commit signing
+
+The Git config enables SSH commit signing by default (Git 2.34 or later).
+Put the public signing key at `~/.ssh/gitcommit.pub` and make the matching
+private key available as `~/.ssh/gitcommit` or through your SSH agent. Commits
+will fail if Git cannot sign, including in sandboxes without a signing key.
+
+For GitHub verification, register the public key as a **Signing Key**, not just
+an Authentication Key (`gh ssh-key add ~/.ssh/gitcommit.pub --type signing`).

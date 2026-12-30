@@ -1,6 +1,11 @@
 [user]
   email = beetle-noise@gmx.com
   name = IzumiSy
+  signingKey = ~/.ssh/gitcommit.pub
+[gpg]
+  format = ssh
+[commit]
+  gpgSign = true
 [core]
   editor = vim
   ignorecase = false
