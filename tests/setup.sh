@@ -78,6 +78,18 @@ for source in keys.json settings.json layouts/main-branches.json mods/misb-ports
 done
 [[ $(readlink "$HOME/.local/bin/misb") == "$root/sbx/misb/cli.mjs" && -x "$HOME/.local/bin/misb" ]]
 cmp "$tmp/expected.gitconfig" "$HOME/.gitconfig"
+
+# Git signs automatically through the installed wrapper on both platforms.
+(
+  export GIT_CONFIG_GLOBAL="$HOME/.config/git/config"
+  mkdir "$HOME/.ssh"
+  ssh-keygen -q -t ed25519 -N '' -f "$HOME/.ssh/gitcommit"
+  git init -q "$tmp/work"
+  git commit --allow-empty -qm 'Test SSH signing'
+  printf 'signing-test %s\n' "$(< "$HOME/.ssh/gitcommit.pub")" > "$tmp/allowed-signers"
+  git -c gpg.ssh.allowedSignersFile="$tmp/allowed-signers" verify-commit HEAD
+)
+
 bash "$root/setup" uninstall >/dev/null
 [[ -z $(find "$HOME" -type l -print) ]]
 [[ $(< "$herdr/view.json") == 'local runtime state' ]]

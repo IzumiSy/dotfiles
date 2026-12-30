@@ -1,0 +1,8 @@
+#!/bin/sh
+# Git invokes ssh-keygen directly for signing, so it misses the macOS key provider configured in ~/.ssh/config.
+
+if [ "$(uname -s)" = Darwin ]; then
+  SSH_SK_PROVIDER="${SSH_SK_PROVIDER:-/usr/lib/ssh-keychain.dylib}" exec /usr/bin/ssh-keygen "$@"
+fi
+
+exec ssh-keygen "$@"

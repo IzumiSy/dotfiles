@@ -89,6 +89,9 @@ deny rule. Keeping the native macOS job also checks behavior a Linux sandbox can
 ### SSH commit signing
 
 The Git config enables SSH commit signing by default (Git 2.34 or later).
+`setup` installs a wrapper that defaults to macOS's SSH key provider on macOS
+and forwards arguments to `ssh-keygen` unchanged on Linux.
+
 Put the public signing key at `~/.ssh/gitcommit.pub`. To reuse an existing key
 pair without renaming it, replace `id_signing` below with its basename:
 

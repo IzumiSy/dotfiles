@@ -32,6 +32,7 @@ LINKS=(
   "herdr-app/mods/misb-ports:$HERDR_APP_DIR/mods/misb-ports"
   "herdr-app/mods/picker-expanded:$HERDR_APP_DIR/mods/picker-expanded"
   "herdr-app/mods/sheet-side-extended:$HERDR_APP_DIR/mods/sheet-side-extended"
+  "git/git-ssh-keygen:$HOME/.local/bin/git-ssh-keygen"
   "git/config:${XDG_CONFIG_HOME:-$HOME/.config}/git/config"
   "git/ignore:${XDG_CONFIG_HOME:-$HOME/.config}/git/ignore"
   "git/_tigrc:$HOME/.tigrc"

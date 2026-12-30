@@ -4,6 +4,8 @@
   signingKey = ~/.ssh/gitcommit.pub
 [gpg]
   format = ssh
+[gpg "ssh"]
+  program = ~/.local/bin/git-ssh-keygen
 [commit]
   gpgSign = true
 [core]

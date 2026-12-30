@@ -10,7 +10,7 @@ export GIT_CONFIG_GLOBAL="$tmp/gitconfig" GIT_CONFIG_NOSYSTEM=1
 unset XDG_CONFIG_HOME PI_COPILOT_BASE_URL
 mkdir -p "$HOME" "$tmp/remote/pi" "$tmp/remote/nvim" "$tmp/remote/git"
 cp "$root/setup" "$root/_starship.toml" "$tmp/remote/"
-cp "$root/git/config" "$root/git/ignore" "$root/git/_tigrc" "$tmp/remote/git/"
+cp "$root/git/config" "$root/git/ignore" "$root/git/_tigrc" "$root/git/git-ssh-keygen" "$tmp/remote/git/"
 printf ':\n' > "$tmp/remote/nvim/init.lua"
 printf 'first\n' > "$tmp/remote/pi/AGENTS.md"
 printf '{}\n' > "$tmp/remote/pi/settings.json"
@@ -39,6 +39,7 @@ git config --file "$tmp/expected.gitconfig" core.excludesfile "$HOME/.config/git
 
 # Initialization and updates preserve the existing Bash and unrelated Git settings.
 bash "$script"
+[[ -x $HOME/.local/bin/git-ssh-keygen ]]
 cmp "$tmp/expected.gitconfig" "$HOME/.gitconfig"
 [[ $(< "$HOME/.bashrc") == ':' ]]
 printf 'second\n' > "$tmp/remote/pi/AGENTS.md"
