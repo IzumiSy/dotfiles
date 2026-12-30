@@ -5,7 +5,7 @@
 [gpg]
   format = ssh
 [gpg "ssh"]
-  program = ~/.local/bin/git-ssh-keygen
+  program = git-ssh-keygen
 [commit]
   gpgSign = true
 [core]

@@ -65,7 +65,7 @@ fi
 [[ $(< "$herdr_override/mods/picker-expanded/main.js") == 'local mod' ]]
 
 # Full install/uninstall preserves global Git configuration and Herdr runtime state.
-export HOME="$tmp/full-home"
+export HOME="$tmp/full home \$; test"
 mkdir "$HOME"
 printf '[core]\n\tcheckstat = minimal\n' > "$HOME/.gitconfig"
 cp "$HOME/.gitconfig" "$tmp/expected.gitconfig"
@@ -82,6 +82,7 @@ cmp "$tmp/expected.gitconfig" "$HOME/.gitconfig"
 # Git signs automatically through the installed wrapper on both platforms.
 (
   export GIT_CONFIG_GLOBAL="$HOME/.config/git/config"
+  export PATH="$HOME/.local/bin:$PATH"
   mkdir "$HOME/.ssh"
   ssh-keygen -q -t ed25519 -N '' -f "$HOME/.ssh/gitcommit"
   git init -q "$tmp/work"
